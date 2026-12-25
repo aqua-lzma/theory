@@ -155,6 +155,17 @@ export function makeStore(db) {
   }
 
   // Replaces the tag set of one memory.
+  function setMemoryScope(id, scope, channel_id = null) {
+    if (!['guild', 'user', 'channel'].includes(scope)) throw new Error(`invalid scope: ${scope}`);
+    db.prepare('UPDATE memories SET scope = @scope, channel_id = @channel_id, user_id = NULL WHERE id = @id').run({
+      id,
+      scope,
+      channel_id: scope === 'channel' ? channel_id : null,
+    });
+    return getMemory(id);
+  }
+
+  // Dream merge: union the tags of absorbed memories into the survivor BEFORE
   function setMemoryUsers(id, userIds = []) {
     const tags = [...new Set((Array.isArray(userIds) ? userIds : []).map(String).filter((u) => /^\d{15,21}$/.test(u)))];
     db.transaction(() => {
@@ -292,6 +303,7 @@ export function makeStore(db) {
     writeMemory,
     getMemory,
     setMemoryUsers,
+    setMemoryScope,
     mergeMemoryUsers,
     linkUsers,
     expandUserIds,
