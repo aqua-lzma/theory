@@ -37,10 +37,11 @@ async function getOwnerId(client) {
 
 export async function registerCommands({ client, config, log }) {
   const rest = client.rest;
+  const appId = client.application.id;
   // wipe global (bot-wide) commands
-  await rest.put(`/commands`, { body: [] });
+  await rest.put(`/applications/${appId}/commands`, { body: [] });
   // wipe + replace guild commands with just ours
-  await rest.put(`/guilds/${config.guildId}/commands`, { body: [FLUSH] });
+  await rest.put(`/applications/${appId}/guilds/${config.guildId}/commands`, { body: [FLUSH] });
   log.info({ guild: config.guildId }, 'slash commands registered (global cleared, flush-channel installed)');
 }
 
