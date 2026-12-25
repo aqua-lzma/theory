@@ -2,4 +2,6 @@ node_modules/
 data/
 .env
 config.private.json
+prompts/character.md
+prompts/anchoring.md
 *.log

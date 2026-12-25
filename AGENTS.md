@@ -40,7 +40,7 @@ consolidation; parse/apply ops are pure). Boot: `src/index.js`.
 | file | responsibility | touch when… |
 |---|---|---|
 | `src/index.js` | boot order, login, intent-error hint | wiring a new subsystem |
-| `src/config.js` | load config.json + gitignored config.private.json overlay (persona, guild, channels), defaults, env overrides | adding a config key (update README table too) |
+| `src/config.js` | load config.json + gitignored config.private.json overlay + prompts/*.md blocks, defaults, env overrides | adding a config key (update README table too) |
 | `src/db.js` | sqlite open + append-only MIGRATIONS | any schema change |
 | `src/memory/store.js` | ALL sql; scope validation; tags, aliases, decay/promote | new queries or memory semantics |
 | `src/memory/assemble.js` | memory block for the prompt + trim order + presence gating | memory budget/format changes |
@@ -75,10 +75,11 @@ consolidation; parse/apply ops are pure). Boot: `src/index.js`.
   never edit old ones.
 - **Trim order for the memory block** (assemble.js): person sections first, then
   channel, then guild; pinned rows rank first in every query.
-- **`config.private.json` is gitignored** — persona name, character, anchoring,
-  guild id and channel ids live only there (and on the server). The repo must
-  contain no persona-specific info; `persona.systemPrompt` is the one persona-
-  adjacent text that IS committed (it is publishable policy).
+- **`config.private.json` + `prompts/character.md` / `prompts/anchoring.md` are
+  gitignored** — persona name, character, anchoring, guild id and channel ids live
+  only there (and on the server). The repo must contain no persona-specific info;
+  `prompts/system-prompt.md` is the one persona-adjacent text that IS committed
+  (it is publishable policy).
 - **Persona and memories are strictly separate** — the snapshot's persona/prompt
   sections are the source of truth for config; server memories never shape them.
 - **Multi-user memories**: tags live in `memory_users`; presence gating expands
@@ -105,8 +106,9 @@ consolidation; parse/apply ops are pure). Boot: `src/index.js`.
 trigger name in `src/prompt.js` (buildUserMessage) and `src/queue.js` (dropping
 policy for non-mention triggers).
 
-**Change the persona**: edit `config.private.json` (`persona.*`) — never committed.
-Keep the *rules* in `persona.systemPrompt`; keep the *character* in `persona.character`.
+**Change the persona**: edit `prompts/system-prompt.md` (rules — committed),
+`prompts/character.md` and `prompts/anchoring.md` (identity + standing notes —
+gitignored), and `config.private.json` for the name.
 
 **Schema change**: append to `MIGRATIONS` in `db.js`, adjust `store.js`, add/extend
 a store test. `PRAGMA user_version` makes it idempotent.

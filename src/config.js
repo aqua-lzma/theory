@@ -8,7 +8,18 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
-const REQUIRED = ['persona.name', 'persona.systemPrompt', 'persona.character', 'model.id'];
+const REQUIRED = ['persona.name', 'model.id'];
+
+// Prompt blocks live in prompts/*.md — the system prompt is committed policy;
+// character + anchoring are gitignored (persona-specific) and only exist on the
+// server and the operator's machine.
+function readPrompt(name) {
+  try {
+    return readFileSync(path.join(ROOT, 'prompts', name), 'utf8').trim();
+  } catch {
+    return '';
+  }
+}
 
 function get(obj, dotted) {
   return dotted.split('.').reduce((acc, key) => (acc == null ? undefined : acc[key]), obj);
@@ -58,6 +69,14 @@ export function loadConfig(env = process.env) {
   config.send = { maxChunks: 3, minDelayMs: 2000, maxDelayMs: 6000, typing: true, ...config.send };
   config.channels = { allowed: [], watched: [], ...config.channels };
 
+  // Prompt blocks from prompts/*.md override anything merged from config files.
+  config.persona = {
+    ...config.persona,
+    systemPrompt: readPrompt('system-prompt.md'),
+    character: readPrompt('character.md'),
+    anchoring: readPrompt('anchoring.md'),
+  };
+
   // Dreaming consolidates the memory store; watched defaults to the allowed channels.
   if (!Array.isArray(config.channels.watched) || config.channels.watched.length === 0) {
     config.channels.watched = config.channels.allowed;
@@ -67,10 +86,12 @@ export function loadConfig(env = process.env) {
     const value = get(config, key);
     return value == null || value === '';
   });
+  if (!config.persona.systemPrompt) missing.push('prompts/system-prompt.md');
+  if (!config.persona.character) missing.push('prompts/character.md');
   if (missing.length) {
     const hint = hasPrivate
-      ? 'fill them in config.private.json'
-      : 'config.private.json (gitignored) not found — create it with persona, guildId and channels (see README "Private configuration")';
+      ? 'check config.private.json and the prompts/*.md files'
+      : 'config.private.json (gitignored) not found — create it with persona.name, guildId and channels, plus prompts/character.md and prompts/anchoring.md (see README "Private configuration")';
     throw new Error(`config is missing required fields: ${missing.join(', ')} — ${hint}`);
   }
   // Empty allowed = every channel the bot can see (listen.js treats it as allow-all).
