@@ -70,8 +70,12 @@ ${memories || '(none)'}
 Produce the ops JSON now.`;
 }
 
+// qwen3-style models may emit <think>…</think> reasoning before the JSON — strip it.
 export function parseDreamOps(text) {
-  const match = text.match(/\{[\s\S]*\}/);
+  const cleaned = String(text || '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<think>[\s\S]*$/i, '');
+  const match = cleaned.match(/\{[\s\S]*\}/);
   if (!match) return [];
   try {
     const parsed = JSON.parse(match[0]);

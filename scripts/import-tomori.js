@@ -7,7 +7,7 @@
 //   only surface in context when those users are present
 // Usage (on the deploy host): node scripts/import-tomori.js [--dry] [--limit N]
 import 'dotenv/config';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { REST, Routes } from 'discord.js';
 import { loadConfig } from '../src/config.js';
@@ -45,11 +45,11 @@ const rest = new REST({ version: '10' }).setToken(config.discordToken);
 
 async function fetchRoster() {
   const members = [];
-  let after;
+  let after = null;
   for (;;) {
-    const query = { limit: 1000 };
-    if (after) query.after = after;
-    const page = await rest.get(Routes.guildMembers(config.guildId), { query });
+    const qs = new URLSearchParams({ limit: '1000' });
+    if (after) qs.set('after', after);
+    const page = await rest.get(`${Routes.guildMembers(config.guildId)}?${qs}`);
     members.push(...page);
     if (page.length < 1000) break;
     after = page[page.length - 1].user.id;
@@ -66,26 +66,66 @@ const roster = new Map(); // lowercased name -> discord id
 function addName(name, discId) {
   if (name && discId) roster.set(String(name).toLowerCase(), discId);
 }
+
+// Hydration fallback: if the member list is unusable, resolve the ids we have
+// from tomoridb via GET /users/{id}. Cached in data/import-roster.json.
+const rosterCachePath = path.join(dataDir, 'import-roster.json');
+function loadRosterCache() {
+  try {
+    for (const [name, id] of Object.entries(JSON.parse(readFileSync(rosterCachePath, 'utf8')))) {
+      addName(name, id);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+function saveRosterCache() {
+  try {
+    writeFileSync(rosterCachePath, JSON.stringify(Object.fromEntries(roster)));
+  } catch {
+    // cache is best-effort
+  }
+}
+async function hydrateFromUserIds() {
+  let added = 0;
+  for (const [, disc] of internalToDisc) {
+    try {
+      const u = await rest.get(Routes.user(disc));
+      const before = roster.size;
+      addName(u.username, u.id);
+      if (u.global_name) addName(u.global_name, u.id);
+      if (roster.size > before) added++;
+    } catch {
+      // deleted / unknown user — skip
+    }
+  }
+  log.info({ added, roster: roster.size }, 'roster hydrated from user ids');
+}
+
 for (const n of nicknames) {
   const disc = internalToDisc.get(String(n.user_id));
   if (disc) addName(n.user_nickname, disc);
 }
-const rosterReady = fetchRoster()
-  .then((members) => {
+const rosterReady = (async () => {
+  if (loadRosterCache() && roster.size > 10) {
+    log.info({ roster: roster.size }, 'roster loaded from cache');
+    return;
+  }
+  try {
+    const members = await fetchRoster();
     for (const m of members) {
       addName(m.user.username, m.user.id);
       if (m.user.global_name) addName(m.user.global_name, m.user.id);
       if (m.nick) addName(m.nick, m.user.id);
     }
     log.info({ roster: roster.size, members: members.length }, 'roster loaded');
-  })
-  .catch((err) => {
+  } catch (err) {
     log.warn({ err: err.message }, 'roster fetch failed — falling back to tomoridb user ids only');
-    for (const [internal, disc] of internalToDisc) {
-      const nick = nicknames.find((n) => String(n.user_id) === internal);
-      if (nick) addName(nick.user_nickname, disc);
-    }
-  });
+  }
+  if (roster.size < 10) await hydrateFromUserIds();
+  saveRosterCache();
+})();
 
 const channelsReady = fetchTextChannels()
   .then((channels) => {
@@ -121,8 +161,16 @@ function findCandidates(content) {
   return found;
 }
 
+// qwen3-style models may emit <think>…</think> reasoning before the JSON — strip it.
+function stripThinking(text) {
+  return String(text || '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<think>[\s\S]*$/i, '');
+}
+
 function parseJson(text) {
-  const match = text.match(/\{[\s\S]*\}/);
+  const cleaned = stripThinking(text);
+  const match = cleaned.match(/\{[\s\S]*\}/);
   if (!match) return null;
   try {
     return JSON.parse(match[0]);
@@ -152,7 +200,10 @@ async function classify(mem, hintName) {
       { role: 'user', content: parts.join('\n') },
     ],
   });
-  return parseJson(res.choices?.[0]?.message?.content || '');
+  const raw = res.choices?.[0]?.message?.content || '';
+  const parsed = parseJson(raw);
+  if (!parsed) log.warn({ raw: stripThinking(raw).slice(0, 200) }, 'unparseable classifier output');
+  return parsed;
 }
 
 function resolveTagIds(aboutNames) {
