@@ -5,10 +5,14 @@ export function assembleMemoryBlock({ store, config, channelId, authorIds, autho
   const m = config.memory;
   const parts = [];
 
-  const guild = section('Server memory (long-term)', store.guildTop(m.guildTop));
+  // Presence gating: memories tagged with users only surface when one of those
+  // users is among the authors of the recent messages. Untagged rows always surface.
+  const isLive = (row) => !row.users?.length || row.users.some((u) => authorIds.includes(u));
+
+  const guild = section('Server memory (long-term)', store.guildTop(m.guildTop).filter(isLive));
   if (guild) parts.push(guild);
 
-  const channel = section('Channel memory (recent)', store.channelTop(channelId, m.channelTop));
+  const channel = section('Channel memory (recent)', store.channelTop(channelId, m.channelTop).filter(isLive));
   if (channel) parts.push(channel);
 
   for (const id of authorIds) {

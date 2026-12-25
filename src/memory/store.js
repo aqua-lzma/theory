@@ -26,6 +26,8 @@ export function makeStore(db) {
       SELECT * FROM memories WHERE scope = 'user' AND user_id = ?
       ORDER BY pinned DESC, strength DESC, updated_at DESC LIMIT ?
     `),
+    insertTag: db.prepare('INSERT OR IGNORE INTO memory_users (memory_id, user_id) VALUES (?, ?)'),
+    clearTags: db.prepare('DELETE FROM memory_users WHERE memory_id = ?'),
     updateTouchHits: db.prepare('UPDATE memories SET last_hit_at = @now WHERE id = @id'),
     upsertUser: db.prepare(`
       INSERT INTO users (user_id, username, display_name, avatar_url, first_seen, last_seen)
@@ -58,7 +60,7 @@ export function makeStore(db) {
     ),
   };
 
-  function writeMemory({ scope, user_id = null, channel_id = null, kind = 'fact', content, source = 'model', pinned = 0 }) {
+  function writeMemory({ scope, user_id = null, channel_id = null, kind = 'fact', content, source = 'model', pinned = 0, user_ids = [] }) {
     if (!['guild', 'user', 'channel'].includes(scope)) throw new Error(`invalid scope: ${scope}`);
     if (scope === 'user' && !user_id) throw new Error('user-scoped memories need user_id');
     if (scope === 'channel' && !channel_id) throw new Error('channel-scoped memories need channel_id');
@@ -69,20 +71,68 @@ export function makeStore(db) {
     content = String(content || '').trim();
     if (!content) throw new Error('memory content is empty');
     if (content.length > 2000) content = content.slice(0, 2000);
-    const info = stmt.insertMemory.run({
-      scope,
-      user_id,
-      channel_id,
-      kind,
-      content,
-      source,
-      pinned: pinned ? 1 : 0,
-      now: nowIso(),
-    });
-    return Number(info.lastInsertRowid);
+    // Multi-user tags: tagged memories only surface when one of these users is present.
+    const tags = [...new Set((Array.isArray(user_ids) ? user_ids : []).map(String).filter((u) => /^\d{15,21}$/.test(u)))];
+    return db.transaction(() => {
+      const info = stmt.insertMemory.run({
+        scope,
+        user_id,
+        channel_id,
+        kind,
+        content,
+        source,
+        pinned: pinned ? 1 : 0,
+        now: nowIso(),
+      });
+      const mid = Number(info.lastInsertRowid);
+      for (const uid of tags) stmt.insertTag.run(mid, uid);
+      return mid;
+    })();
   }
 
-  const getMemory = (id) => stmt.getMemory.get(id);
+  // Attaches `users: [user_id, ...]` to each row from the memory_users join table.
+  function attachTags(rows) {
+    if (!rows.length) return rows;
+    const ids = rows.map((r) => r.id);
+    const ph = ids.map(() => '?').join(',');
+    const pairs = db
+      .prepare(`SELECT memory_id, user_id FROM memory_users WHERE memory_id IN (${ph})`)
+      .all(...ids);
+    const byMemory = new Map();
+    for (const p of pairs) {
+      if (!byMemory.has(p.memory_id)) byMemory.set(p.memory_id, []);
+      byMemory.get(p.memory_id).push(p.user_id);
+    }
+    for (const r of rows) r.users = byMemory.get(r.id) || [];
+    return rows;
+  }
+
+  const getMemory = (id) => {
+    const row = stmt.getMemory.get(id);
+    return row ? attachTags([row])[0] : row;
+  };
+
+  // Replaces the tag set of one memory.
+  function setMemoryUsers(id, userIds = []) {
+    const tags = [...new Set((Array.isArray(userIds) ? userIds : []).map(String).filter((u) => /^\d{15,21}$/.test(u)))];
+    db.transaction(() => {
+      stmt.clearTags.run(id);
+      for (const uid of tags) stmt.insertTag.run(id, uid);
+    })();
+    return getMemory(id);
+  }
+
+  // Dream merge: union the tags of absorbed memories into the survivor BEFORE
+  // the sources are deleted (the FK cascade would otherwise wipe them).
+  function mergeMemoryUsers(targetId, sourceIds) {
+    const src = (sourceIds || []).map(Number).filter(Number.isSafeInteger);
+    if (!src.length) return;
+    const ph = src.map(() => '?').join(',');
+    const rows = db
+      .prepare(`SELECT DISTINCT user_id FROM memory_users WHERE memory_id IN (${ph})`)
+      .all(...src);
+    for (const r of rows) stmt.insertTag.run(targetId, r.user_id);
+  }
 
   function searchMemories({ query, scope, user_id, channel_id, limit = 10 } = {}) {
     if (!query || !query.trim()) throw new Error('query is required');
@@ -112,7 +162,7 @@ export function makeStore(db) {
       )
       .all(params);
     touchHits(rows.map((r) => r.id));
-    return rows;
+    return attachTags(rows);
   }
 
   function listMemories({ scope, user_id, channel_id, limit = 25 } = {}) {
@@ -137,7 +187,7 @@ export function makeStore(db) {
       )
       .all(params);
     touchHits(rows.map((r) => r.id));
-    return rows;
+    return attachTags(rows);
   }
 
   function touchHits(ids) {
@@ -192,13 +242,15 @@ export function makeStore(db) {
 
   function topForUsers(userIds, perUser) {
     const grouped = {};
-    for (const id of userIds) grouped[id] = stmt.userTop.all(id, perUser);
+    for (const id of userIds) grouped[id] = attachTags(stmt.userTop.all(id, perUser));
     return grouped;
   }
 
   return {
     writeMemory,
     getMemory,
+    setMemoryUsers,
+    mergeMemoryUsers,
     searchMemories,
     listMemories,
     updateMemory,
@@ -206,8 +258,8 @@ export function makeStore(db) {
     promoteMemory,
     decayMemory,
     topForUsers,
-    guildTop: (limit) => stmt.guildTop.all(limit),
-    channelTop: (channelId, limit) => stmt.channelTop.all(channelId, limit),
+    guildTop: (limit) => attachTags(stmt.guildTop.all(limit)),
+    channelTop: (channelId, limit) => attachTags(stmt.channelTop.all(channelId, limit)),
     upsertUser: (u) => stmt.upsertUser.run({ ...u, now: nowIso() }),
     touchChannelHuman: (channelId) => stmt.touchHuman.run({ id: channelId, now: nowIso() }),
     touchChannelBot: (channelId) => stmt.touchBot.run({ id: channelId, now: nowIso() }),

@@ -59,6 +59,16 @@ const MIGRATIONS = [
     stats_json TEXT
   );
   `,
+  // 002 — multi-user memory tags: a memory can reference several users; tagged
+  // memories only surface in context when one of those users is in the window.
+  `
+  CREATE TABLE memory_users (
+    memory_id INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    PRIMARY KEY (memory_id, user_id)
+  );
+  CREATE INDEX idx_memory_users_user ON memory_users (user_id);
+  `,
 ];
 
 export function openDb(dbPath) {

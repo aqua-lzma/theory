@@ -10,6 +10,7 @@ export function createMemoryTools(ctx) {
     content: r.content,
     user_id: r.user_id,
     channel_id: r.channel_id,
+    users: r.users || [],
     strength: r.strength,
     pinned: !!r.pinned,
   });
@@ -18,7 +19,7 @@ export function createMemoryTools(ctx) {
     {
       name: 'memory_write',
       description:
-        'Remember something durable. Scopes: "user" — a fact about one person (pass their user_id); "channel" — the running storyline of a channel (channel_id defaults to the current one); "guild" — server-wide lore everyone would remember. Write facts, not chatter: tastes, projects, timezones, running jokes, grudges, notable events.',
+        'Remember something durable. Scopes: "guild" — server-wide lore everyone would remember; "channel" — the running storyline of a channel (channel_id defaults to the current one); "user" — a fact bound to exactly one person (pass user_id). Tag memories about specific people with user_ids: tagged memories only surface in context when one of those users is present in the conversation. Write facts, not chatter: tastes, projects, timezones, running jokes, grudges, notable events.',
       parameters: {
         type: 'object',
         properties: {
@@ -26,12 +27,18 @@ export function createMemoryTools(ctx) {
           content: { type: 'string', description: 'Short third-person note, e.g. "likes cheap instant ramen".' },
           kind: { type: 'string', enum: ['fact', 'preference', 'event', 'observation'] },
           user_id: { type: 'string', description: 'Required when scope is "user".' },
+          user_ids: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              'Discord user ids this memory is about (one or many). Tagged memories are presence-gated: they are only included in the prompt when one of these users appears in the recent messages.',
+          },
           channel_id: { type: 'string', description: 'For scope "channel"; defaults to the current channel.' },
           pinned: { type: 'boolean', description: 'Pin so it is always included and never decays. Use sparingly.' },
         },
         required: ['scope', 'content'],
       },
-      handler: async ({ scope, content, kind = 'fact', user_id, channel_id, pinned = false }) => {
+      handler: async ({ scope, content, kind = 'fact', user_id, user_ids, channel_id, pinned = false }) => {
         if (scope === 'channel' && !channel_id) channel_id = current.channel.id;
         const id = store.writeMemory({
           scope,
@@ -41,6 +48,7 @@ export function createMemoryTools(ctx) {
           channel_id: channel_id || null,
           source: 'model',
           pinned,
+          user_ids,
         });
         return { id, saved: String(content).slice(0, 120) };
       },
@@ -81,19 +89,21 @@ export function createMemoryTools(ctx) {
     },
     {
       name: 'memory_update',
-      description: 'Rewrite one of your memories by id (search or list first to find ids).',
+      description: 'Rewrite one of your memories by id (search or list first to find ids); optionally retag its users.',
       parameters: {
         type: 'object',
         properties: {
           id: { type: 'integer' },
           content: { type: 'string' },
           pinned: { type: 'boolean' },
+          user_ids: { type: 'array', items: { type: 'string' }, description: 'Replaces the memory\'s user tags.' },
         },
         required: ['id'],
       },
-      handler: async ({ id, content, pinned }) => {
+      handler: async ({ id, content, pinned, user_ids }) => {
         const row = store.updateMemory(Number(id), { content, pinned });
         if (!row) throw new Error(`no memory with id ${id}`);
+        if (Array.isArray(user_ids)) return rowView(store.setMemoryUsers(Number(id), user_ids));
         return rowView(row);
       },
     },

@@ -92,13 +92,41 @@ test('decay fades and eventually deletes; pinned survives', () => {
   assert.ok(store.getMemory(pin), 'pinned memories must survive decay');
 });
 
-test('promote moves a user memory to guild scope', () => {
+test('multi-user tags: attach, cascade, merge-union', () => {
   const store = freshStore();
-  const id = store.writeMemory({ scope: 'user', user_id: '9', content: 'runs the book club' });
-  store.promoteMemory(id);
-  const row = store.getMemory(id);
-  assert.equal(row.scope, 'guild');
-  assert.equal(row.user_id, null);
+  const A = '111111111111111111';
+  const B = '222222222222222222';
+  const C = '999999999999999999';
+  const id = store.writeMemory({ scope: 'guild', content: 'aqua and kshat run the bot lab', user_ids: [A, B] });
+  assert.deepEqual(store.getMemory(id).users.sort(), [A, B]);
+
+  const plain = store.writeMemory({ scope: 'guild', content: 'untagged lore' });
+  assert.deepEqual(store.getMemory(plain).users, []);
+
+  // setMemoryUsers replaces the tag set
+  store.setMemoryUsers(id, [A, C]);
+  assert.deepEqual(store.getMemory(id).users.sort(), [A, C]);
+
+  // merge unions tags into the survivor before cascade delete
+  const a = store.writeMemory({ scope: 'guild', content: 'a', user_ids: ['111111111111111112'] });
+  const b = store.writeMemory({ scope: 'guild', content: 'b', user_ids: ['222222222222222223', '333333333333333333'] });
+  store.mergeMemoryUsers(a, [b]);
+  assert.deepEqual(store.getMemory(a).users.sort(), ['111111111111111112', '222222222222222223', '333333333333333333']);
+  store.deleteMemory(b);
+  assert.deepEqual(store.getMemory(a).users.sort(), ['111111111111111112', '222222222222222223', '333333333333333333']);
+
+  // invalid tags are dropped silently
+  const weird = store.writeMemory({ scope: 'guild', content: 'w', user_ids: ['nope', '123'] });
+  assert.deepEqual(store.getMemory(weird).users, []);
+});
+
+test('search and list results carry user tags', () => {
+  const store = freshStore();
+  store.writeMemory({ scope: 'guild', content: 'plays bass at dawn', user_ids: ['420000000000000000'] });
+  const hits = store.searchMemories({ query: 'bass dawn' });
+  assert.deepEqual(hits[0].users, ['420000000000000000']);
+  const listed = store.listMemories({ scope: 'guild' });
+  assert.deepEqual(listed[0].users, ['420000000000000000']);
 });
 
 test('user upsert updates profile fields and timestamps', () => {

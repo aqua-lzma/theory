@@ -94,6 +94,7 @@ export function applyDreamOps({ store, ops }) {
             const ids = idsOf(op);
             if (ids.length > 1 && typeof op.content === 'string' && op.content.trim()) {
               store.updateMemory(ids[0], { content: op.content });
+              store.mergeMemoryUsers(ids[0], ids.slice(1));
               for (const id of ids.slice(1)) store.deleteMemory(id);
               stats.merge++;
             } else stats.invalid++;
