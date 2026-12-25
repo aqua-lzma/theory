@@ -1,6 +1,9 @@
 // The generation pipeline — one full cycle from trigger to (possibly) a sent message:
 // transcript (last N messages) -> memory block -> system+user prompt -> tool loop -> send.
 // Triggered by mentions (listen.js) and the proactive scheduler (triggers/proactive.js).
+// Each generation gets a correlation id (`gen`); its header + tabbed trace (tool
+// calls, scratch text, nudges) is logged so a whole trigger->reply cycle reads top
+// to bottom in the log.
 import { buildTranscript } from './discord/transcript.js';
 import { sendPersonaMessage } from './discord/send.js';
 import { assembleMemoryBlock } from './memory/assemble.js';
@@ -12,7 +15,13 @@ export function createPipeline({ config, log, llm, store, client }) {
   return async function generate(job) {
     const { channel, trigger, triggerMessage } = job;
     const guild = channel.guild;
-    log.info({ trigger, channel: channel.id }, 'generation started');
+    const gen = Math.random().toString(36).slice(2, 8);
+
+    const triggerNote =
+      trigger === 'mention'
+        ? `@mention by ${triggerMessage?.author?.username ?? 'someone'} (${triggerMessage?.author?.id ?? '?'}) -> reply to msg ${triggerMessage?.id ?? '?'} in #${channel.name}`
+        : `proactive roll (chance ${config.proactive.chance} every ${config.proactive.intervalMinutes}m) in #${channel.name}`;
+    log.info({ gen, trigger, channel: channel.id }, `gen ${gen} | trigger: ${triggerNote}`);
 
     const { text: transcript, ordered, authorIds, authorNames } = await buildTranscript({
       channel,
@@ -51,7 +60,7 @@ export function createPipeline({ config, log, llm, store, client }) {
       },
     ];
 
-    const reply = await runToolLoop({
+    const { reply, trace } = await runToolLoop({
       llm,
       log,
       tools,
@@ -61,8 +70,12 @@ export function createPipeline({ config, log, llm, store, client }) {
       maxIterations: config.tools.maxIterations,
     });
 
+    if (trace.length) {
+      log.info({ gen, steps: trace.length }, `gen ${gen} | loop:\n${trace.join('\n')}`);
+    }
+
     if (!reply) {
-      log.info({ trigger }, 'model chose to stay silent');
+      log.info({ gen }, `gen ${gen} | model chose silence — nothing posted`);
       return;
     }
 
@@ -76,6 +89,6 @@ export function createPipeline({ config, log, llm, store, client }) {
       idNames: authorNames,
     });
     if (sent) store.touchChannelBot(channel.id);
-    log.info({ trigger, chars: reply.length }, 'generation complete');
+    log.info({ gen, chars: reply.length }, `gen ${gen} | complete (${trace.length} loop steps)`);
   };
 }
