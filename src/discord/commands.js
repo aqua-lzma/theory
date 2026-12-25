@@ -2,8 +2,9 @@
 //
 // On boot we bulk-overwrite the application's registered commands (guild + global)
 // with just ours — wiping any commands left behind by the predecessor bot on the
-// same application. /flush-channel (admin-only) empties a channel's channel-scoped
-// memories and resets its channel state: theory's "context window" for that channel.
+// same application. /flush-channel (manage-server or application owner) empties a
+// channel's channel-scoped memories and resets its channel state: theory's
+// "context window" for that channel.
 import { PermissionsBitField } from 'discord.js';
 
 const FLUSH = {
@@ -18,8 +19,21 @@ const FLUSH = {
       required: false,
     },
   ],
-  default_member_permissions: PermissionsBitField.Flags.Administrator.toString(),
+  default_member_permissions: PermissionsBitField.Flags.ManageGuild.toString(),
 };
+
+// The application owner can always use the command, regardless of role setup.
+let appOwnerId = null;
+async function getOwnerId(client) {
+  if (appOwnerId) return appOwnerId;
+  try {
+    const app = await client.rest.get('/oauth2/applications/@me');
+    appOwnerId = app.owner?.id ?? null;
+  } catch {
+    appOwnerId = null;
+  }
+  return appOwnerId;
+}
 
 export async function registerCommands({ client, config, log }) {
   const rest = client.rest;
@@ -35,13 +49,15 @@ export function attachCommandHandler({ client, config, log, store }) {
     try {
       if (!interaction.isChatInputCommand() || interaction.commandName !== 'flush-channel') return;
 
-      if (!interaction.memberPermissions?.has(PermissionsBitField.Flags.Administrator)) {
-        await interaction.reply({ content: 'admin only.', ephemeral: true });
+      const ownerId = await getOwnerId(client);
+      const isOwner = ownerId && interaction.user.id === ownerId;
+      const isManager = interaction.memberPermissions?.has(PermissionsBitField.Flags.ManageGuild);
+      if (!isOwner && !isManager) {
+        await interaction.reply({ content: 'needs manage-server permission.', ephemeral: true });
         return;
       }
 
-      const target =
-        interaction.options.getChannel('channel') ?? interaction.channel;
+      const target = interaction.options.getChannel('channel') ?? interaction.channel;
       const cleared = store.clearChannelData(target.id);
       log.info(
         { channel: target.id, memories: cleared.memories, by: interaction.user.id },

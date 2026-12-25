@@ -129,4 +129,4 @@ a store test. `PRAGMA user_version` makes it idempotent.
 - Notes/intentions (magic-context style) not yet modeled — would be a new table +
   tools (`note_write/list/dismiss`).
 - Single guild by design; multi-guild = add `guild_id` to memories/users/channel_state.
-- Slash-command admin surface (`/memory list`, `/relo
+- Slash-command admin surface (`/memory list`, `/reload`) not built.
