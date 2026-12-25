@@ -120,6 +120,36 @@ test('multi-user tags: attach, cascade, merge-union', () => {
   assert.deepEqual(store.getMemory(weird).users, []);
 });
 
+test('identity links: linkUsers retags retroactively and expandUserIds matches the person', () => {
+  const store = freshStore();
+  const MAIN = '111111111111111111';
+  const ALT = '222222222222222222';
+  const STRANGER = '333333333333333333';
+
+  store.writeMemory({ scope: 'guild', content: 'main-tagged fact', user_ids: [MAIN] });
+  store.writeMemory({ scope: 'guild', content: 'alt-tagged fact', user_ids: [ALT] });
+
+  const res = store.linkUsers(MAIN, [ALT, 'nope', MAIN]);
+  assert.equal(res.linked, 1);
+
+  // retro mass retag: memories tagged MAIN gained ALT and vice versa
+  const rows = store.listMemories({ scope: 'guild' });
+  const mainRow = rows.find((r) => r.content === 'main-tagged fact');
+  const altRow = rows.find((r) => r.content === 'alt-tagged fact');
+  assert.deepEqual(mainRow.users.sort(), [MAIN, ALT]);
+  assert.deepEqual(altRow.users.sort(), [ALT, MAIN].sort());
+
+  // presence gating now matches the person via either id
+  const grouped = store.expandUserIds([STRANGER]);
+  assert.deepEqual(grouped, [STRANGER]);
+  const expanded = store.expandUserIds([ALT]);
+  assert.ok(expanded.includes(MAIN) && expanded.includes(ALT));
+
+  // duplicate link is idempotent
+  store.linkUsers(MAIN, [ALT]);
+  assert.deepEqual(store.getMemory(mainRow.id).users.sort(), [MAIN, ALT]);
+});
+
 test('search and list results carry user tags', () => {
   const store = freshStore();
   store.writeMemory({ scope: 'guild', content: 'plays bass at dawn', user_ids: ['420000000000000000'] });

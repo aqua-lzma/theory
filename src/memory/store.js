@@ -28,6 +28,9 @@ export function makeStore(db) {
     `),
     insertTag: db.prepare('INSERT OR IGNORE INTO memory_users (memory_id, user_id) VALUES (?, ?)'),
     clearTags: db.prepare('DELETE FROM memory_users WHERE memory_id = ?'),
+    linkAlias: db.prepare('INSERT OR IGNORE INTO user_aliases (user_id, alias_id) VALUES (?, ?)'),
+    aliasesOf: db.prepare('SELECT alias_id FROM user_aliases WHERE user_id = ?'),
+    mainIdsOf: db.prepare('SELECT user_id FROM user_aliases WHERE alias_id = ?'),
     updateTouchHits: db.prepare('UPDATE memories SET last_hit_at = @now WHERE id = @id'),
     upsertUser: db.prepare(`
       INSERT INTO users (user_id, username, display_name, avatar_url, first_seen, last_seen)
@@ -111,6 +114,45 @@ export function makeStore(db) {
     const row = stmt.getMemory.get(id);
     return row ? attachTags([row])[0] : row;
   };
+
+  // Links a main id with alt ids (stored symmetrically) and applies the mass retag
+  // retroactively: every memory tagged the main id gains the aliases, and every
+  // memory tagged an alias gains the main id — memories follow the person.
+  function linkUsers(user_id, alias_ids = []) {
+    const main = String(user_id);
+    if (!/^\d{15,21}$/.test(main)) throw new Error('user_id must be a Discord user id');
+    const aliases = [
+      ...new Set(
+        (Array.isArray(alias_ids) ? alias_ids : [])
+          .map(String)
+          .filter((a) => /^\d{15,21}$/.test(a) && a !== main)
+      ),
+    ];
+    if (!aliases.length) return { linked: 0 };
+    db.transaction(() => {
+      for (const alias of aliases) {
+        stmt.linkAlias.run(main, alias);
+        stmt.linkAlias.run(alias, main);
+        db.prepare(
+          'INSERT OR IGNORE INTO memory_users (memory_id, user_id) SELECT memory_id, ? FROM memory_users WHERE user_id = ?'
+        ).run(alias, main);
+        db.prepare(
+          'INSERT OR IGNORE INTO memory_users (memory_id, user_id) SELECT memory_id, ? FROM memory_users WHERE user_id = ?'
+        ).run(main, alias);
+      }
+    })();
+    return { linked: aliases.length };
+  }
+
+  // Expands ids with their linked alts so presence checks match the person.
+  function expandUserIds(ids) {
+    const out = new Set((ids || []).map(String));
+    for (const id of out) {
+      for (const r of stmt.aliasesOf.all(id)) out.add(r.alias_id);
+      for (const r of stmt.mainIdsOf.all(id)) out.add(r.user_id);
+    }
+    return [...out];
+  }
 
   // Replaces the tag set of one memory.
   function setMemoryUsers(id, userIds = []) {
@@ -251,6 +293,8 @@ export function makeStore(db) {
     getMemory,
     setMemoryUsers,
     mergeMemoryUsers,
+    linkUsers,
+    expandUserIds,
     searchMemories,
     listMemories,
     updateMemory,

@@ -69,6 +69,16 @@ const MIGRATIONS = [
   );
   CREATE INDEX idx_memory_users_user ON memory_users (user_id);
   `,
+  // 003 — identity links: alts/renames, stored symmetrically. Presence checks and
+  // tag writes expand through these so memories follow the person, not the account.
+  `
+  CREATE TABLE user_aliases (
+    user_id TEXT NOT NULL,
+    alias_id TEXT NOT NULL,
+    PRIMARY KEY (user_id, alias_id)
+  );
+  CREATE INDEX idx_user_aliases_alias ON user_aliases (alias_id);
+  `,
 ];
 
 export function openDb(dbPath) {

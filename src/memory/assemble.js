@@ -5,9 +5,17 @@ export function assembleMemoryBlock({ store, config, channelId, authorIds, autho
   const m = config.memory;
   const parts = [];
 
-  // Presence gating: memories tagged with users only surface when one of those
-  // users is among the authors of the recent messages. Untagged rows always surface.
-  const isLive = (row) => !row.users?.length || row.users.some((u) => authorIds.includes(u));
+  // Presence gating with identity expansion: memories tagged with users only
+  // surface when one of those users (or their linked alts) is among the authors
+  // of the recent messages. Untagged rows always surface.
+  const presentIds = new Set(authorIds);
+  try {
+    for (const id of store.expandUserIds(authorIds)) presentIds.add(id);
+  } catch {
+    // alias table unavailable (old schema) — degrade to direct ids
+  }
+  const present = [...presentIds];
+  const isLive = (row) => !row.users?.length || row.users.some((u) => present.includes(u));
 
   const guild = section('Server memory (long-term)', store.guildTop(m.guildTop).filter(isLive));
   if (guild) parts.push(guild);

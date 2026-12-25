@@ -120,5 +120,19 @@ export function createMemoryTools(ctx) {
         return { deleted: Number(id) };
       },
     },
+    {
+      name: 'memory_link',
+      description:
+        'Link Discord ids that belong to the same person (alts, renames). Retroactively extends existing memories: every memory tagged any linked id gains the others as tags, and presence checks treat them as one person.',
+      parameters: {
+        type: 'object',
+        properties: {
+          user_id: { type: 'string', description: 'The primary id.' },
+          alias_ids: { type: 'array', items: { type: 'string' }, description: 'Other ids of the same person.' },
+        },
+        required: ['user_id', 'alias_ids'],
+      },
+      handler: async ({ user_id, alias_ids }) => store.linkUsers(user_id, alias_ids),
+    },
   ];
 }
