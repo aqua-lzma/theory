@@ -6,11 +6,11 @@
     "anchoring": ""
   },
   "model": {
-    "id": "qwen/qwen3.8-27b",
+    "id": "mistralai/mistral-small-2603",
     "visionModel": "qwen/qwen3.8-27b",
     "temperature": 0.9,
     "maxTokens": 800,
-    "dreamModel": "qwen/qwen3.8-27b",
+    "dreamModel": "mistralai/mistral-small-2603",
     "reasoning": "none"
   },
   "channels": {
