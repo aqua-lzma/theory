@@ -17,28 +17,31 @@ Every generation assembles one window and hands it to the model:
 Triggers: an **@mention** (replies directly) or a **random roll** (default: every
 8h tick, 20% chance, guardrailed by recent activity + cooldown; posts a plain
 message). A nightly **dream** job consolidates the memory store (merge / prune /
-decay / promote) — it works purely on memories, never raw messages.
+decay / promote) and diffs world state — new/deleted channels become lore, new
+emojis get vision descriptions — never reading raw messages.
 
 ## Private configuration (`config.private.json`)
 
-The repository contains no persona-specific information. Persona text and server
-ids live in `config.private.json` (gitignored — never commit or push it) next to
-`config.json`; `src/config.js` deep-merges it over the repo defaults.
+The behavioral system prompt is canonical in the repo (`config.json` →
+`persona.systemPrompt`) and is publishable. What must never be committed lives in
+`config.private.json` (gitignored — never push it): the character sheet, end-of-prompt
+anchoring, the persona name, and server ids. `src/config.js` deep-merges it over the
+repo defaults.
 
 ```json
 {
   "persona": {
     "name": "…",
-    "systemPrompt": "…the full behavioral prompt, given to every generation…",
-    "character": "…the character sheet, injected as its own 'Who you are' section…"
+    "character": "…the character sheet, injected as its own 'Who you are' section…",
+    "anchoring": "…standing notes, injected at the very end of the prompt…"
   },
   "guildId": "…",
   "channels": { "allowed": [], "watched": [] }
 }
 ```
 
-- `persona.systemPrompt` and `persona.character` are kept deliberately separate:
-  rules and etiquette in the prompt, identity in the character sheet.
+- `persona.systemPrompt` (rules/etiquette) and `persona.character` (identity) are
+  deliberately separate sections; `persona.anchoring` is the final reinforcement block.
 - `guildId` is optional (boot-time sanity check only).
 - `channels.allowed` — channels where mentions trigger a reply; **empty = all
   channels**. `watched` defaults to `allowed`.
@@ -49,16 +52,21 @@ The model sees these tools each generation:
 
 | tool | what it does |
 |---|---|
-| `search_messages` | keyword search over recent channel history (case-insensitive, all words must match) |
+| `search_messages` | without `channel_id`: **guild-wide** Discord search, 25/page with `page` pagination + `total_results`; with `channel_id`: scans that channel's last 100 messages. Both accept `author_id` and `before`/`after` time bounds |
 | `read_channel` | read recent messages of any channel the bot can see |
+| `get_message` | fetch ONE message in full: untruncated text, attachment URLs/types, embeds, custom emoji ids (for vision) |
+| `look_at_image` | run the vision model on an image URL and get a description |
 | `get_user` | profile lookup: avatar, nickname, roles, join date, status (fetched on request) |
-| `list_channels` | visible channels with ids/topics, plus the server's custom emoji names |
 | `react` | react to a message with an emoji |
-| `memory_write` | save a durable fact — scope `user` / `channel` / `guild` |
+| `memory_write` | save a durable fact — scope `user` / `channel` / `guild`, with `user_ids` tags (tagged memories only surface when a tagged user is present) |
 | `memory_search` | keyword search over the memory store |
 | `memory_list` | browse memories, newest first |
-| `memory_update` | rewrite one memory by id |
+| `memory_update` | rewrite one memory by id; optionally retag its users |
 | `memory_delete` | delete one memory by id |
+| `memory_link` | link ids belonging to the same person (alts/renames) — retroactively extends tags and unifies presence matching |
+
+Channel layout and emoji names are **pinned reference memories**, not a tool —
+the dreamer keeps them fresh (and describes new emojis with vision).
 
 ## Setup
 
@@ -89,12 +97,12 @@ The model sees these tools each generation:
 |---|---|---|
 | `model.id` | OpenRouter model slug for chat | `qwen/qwen3.8-27b` |
 | `model.dreamModel` | model for nightly consolidation dreams | falls back to `model.id` |
+| `model.visionModel` | model for `look_at_image` and emoji vision | `qwen/qwen3.8-vl-27b` |
 | `model.temperature` / `model.maxTokens` | sampling + reply length cap | `0.9` / `800` |
 | `window.messageLimit` / `window.maxMessageChars` | transcript size | `80` / `300` |
 | `memory.budgetChars` | total memory block budget (~4 chars/token) | `10000` |
 | `memory.guildTop` / `channelTop` / `perUserTop` | rows fetched per scope | `10` / `10` / `5` |
 | `tools.maxIterations` | tool-loop round-trips before forcing an answer | `6` |
-| `tools.searchScan` | messages scanned per `search_messages` call | `200` |
 | `proactive.intervalMinutes` / `proactive.chance` | roll every N minutes, speak on P of rolls | `480` / `0.2` |
 | `proactive.minHumanMessages` / `humanActivityWindowMinutes` | "room is alive" guardrail | `3` / `240` |
 | `proactive.cooldownMinutes` / `proactive.channelId` | anti-spam + target channel (defaults to first allowed channel) | `120` / `""` |
@@ -106,8 +114,9 @@ The model sees these tools each generation:
 
 SQLite at `data/bot.sqlite` (override with `DB_PATH`), WAL mode, migrated via
 `PRAGMA user_version`. Tables: `memories` (three scopes, strength + pinned),
-`users`, `channel_state` (cooldowns), `llm_calls` (tokens + cost per request),
-`dream_log`.
+`memory_users` (multi-user tags — presence-gated retrieval), `user_aliases`
+(identity links), `users`, `channel_state` (cooldowns), `llm_calls` (tokens +
+cost per request), `dream_log`.
 
 Handy ops queries:
 

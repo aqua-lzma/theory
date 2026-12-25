@@ -7,7 +7,7 @@
   },
   "model": {
     "id": "qwen/qwen3.8-27b",
-    "visionModel": "qwen/qwen3.8-vl-27b",
+    "visionModel": "qwen/qwen3.8-27b",
     "temperature": 0.9,
     "maxTokens": 800,
     "dreamModel": "qwen/qwen3.8-27b"

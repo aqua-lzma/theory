@@ -42,13 +42,14 @@ consolidation; parse/apply ops are pure). Boot: `src/index.js`.
 | `src/index.js` | boot order, login, intent-error hint | wiring a new subsystem |
 | `src/config.js` | load config.json + gitignored config.private.json overlay (persona, guild, channels), defaults, env overrides | adding a config key (update README table too) |
 | `src/db.js` | sqlite open + append-only MIGRATIONS | any schema change |
-| `src/memory/store.js` | ALL sql; scope validation; decay/promote | new queries or memory semantics |
-| `src/memory/assemble.js` | memory block for the prompt + trim order | memory budget/format changes |
-| `src/memory/dream.js` | librarian over changed memories (no message reads), op parsing/application | dream behavior |
+| `src/memory/store.js` | ALL sql; scope validation; tags, aliases, decay/promote | new queries or memory semantics |
+| `src/memory/assemble.js` | memory block for the prompt + trim order + presence gating | memory budget/format changes |
+| `src/memory/dream.js` | librarian over changed memories, op parsing/application | dream behavior |
+| `src/memory/reference.js` | pinned reference memories + world diff (channels/emojis, emoji vision) | world-diff behavior |
 | `src/llm/client.js` | OpenRouter call + usage/cost logging | switching SDK/endpoint |
 | `src/llm/loop.js` | tool loop, silence semantics | loop policy (caps, nudges) |
-| `src/llm/tools/discord.js` | search/read/get_user/list_channels/react | new Discord capability |
-| `src/llm/tools/memory.js` | memory_write/search/list/update/delete | new memory capability |
+| `src/llm/tools/discord.js` | search (guild+channel), read_channel, get_message, look_at_image, get_user, react | new Discord capability |
+| `src/llm/tools/memory.js` | memory_write/search/list/update/delete/link | new memory capability |
 | `src/discord/listen.js` | messageCreate: tracking + mention trigger | trigger rules |
 | `src/discord/transcript.js` | transcript formatting (pure fn exported) | transcript format |
 | `src/discord/send.js` | chunking, delay, DRY_RUN (chunkMessage pure) | delivery behavior |
@@ -73,10 +74,17 @@ consolidation; parse/apply ops are pure). Boot: `src/index.js`.
   never edit old ones.
 - **Trim order for the memory block** (assemble.js): person sections first, then
   channel, then guild; pinned rows rank first in every query.
-- **`config.private.json` is gitignored** — persona text, guild id and channel ids
-  live only there (and on the server). The repo must contain no persona-specific info.
+- **`config.private.json` is gitignored** — persona name, character, anchoring,
+  guild id and channel ids live only there (and on the server). The repo must
+  contain no persona-specific info; `persona.systemPrompt` is the one persona-
+  adjacent text that IS committed (it is publishable policy).
 - **Persona and memories are strictly separate** — the snapshot's persona/prompt
   sections are the source of truth for config; server memories never shape them.
+- **Multi-user memories**: tags live in `memory_users`; presence gating expands
+  through `user_aliases` (written by `memory_link`) so memories follow the person,
+  not the account. Dream merges must union tags before deleting absorbed rows.
+- **Reference memories** (`[ref:channels]`, `[ref:emojis]`, pinned) are the
+  dreamer's world snapshot — the dream rewrites them in place after diffing.
 - **DRY_RUN**: `sendPersonaMessage` logs instead of sending; keep it the single
   choke point for outgoing text.
 
