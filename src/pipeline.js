@@ -30,7 +30,7 @@ export function createPipeline({ config, log, llm, store, client }) {
       authorNames,
     });
 
-    const registry = buildRegistry({ client, config, log, store, current: { channel, guild, trigger } });
+    const registry = buildRegistry({ client, config, log, llm, store, current: { channel, guild, trigger } });
     const tools = [...registry.values()].map(({ name, description, parameters }) => ({
       name,
       description,
