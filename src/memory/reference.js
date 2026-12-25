@@ -21,13 +21,12 @@ export function chunkRef(marker, items, size = 1800) {
     len += item.length + 1;
   }
   if (cur.length || !chunks.length) chunks.push(cur);
-  return chunks.map((items2, i) => ({ content: `${marker} part ${i + 1}/${chunks.length}\n${items2.join(' ')}` }));
+  // one item per line — the world-diff parses these lines back as individual items
+  return chunks.map((items2, i) => ({ content: `${marker} part ${i + 1}/${chunks.length}\n${items2.join('\n')}` }));
 }
 
 export function writeReference(store, marker, items) {
-  for (const row of store.listMemories({ scope: 'guild', limit: 100 })) {
-    if (row.kind === 'reference' && row.content.startsWith(marker)) store.deleteMemory(row.id);
-  }
+  for (const row of store.referenceRows(marker)) store.deleteMemory(row.id);
   let written = 0;
   for (const { content } of chunkRef(marker, items)) {
     store.writeMemory({ scope: 'guild', content, kind: 'reference', source: 'dream', pinned: true });
@@ -37,9 +36,7 @@ export function writeReference(store, marker, items) {
 }
 
 function refRows(store, marker) {
-  return store
-    .listMemories({ scope: 'guild', limit: 100 })
-    .filter((m) => m.kind === 'reference' && m.content.startsWith(marker));
+  return store.referenceRows(marker);
 }
 
 export async function diffWorld({ config, store, llm, log, rest }) {
@@ -78,7 +75,7 @@ export async function diffWorld({ config, store, llm, log, rest }) {
     const current = channels
       .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
       .map((c) => `#${c.name} (${c.id})`);
-    const stored = refRows(store, '[ref:channels]').flatMap((r) => r.content.split('\n').slice(1));
+    const stored = refRows(store, '[ref:channels]').flatMap((r) => r.content.match(/#[^\s(]+\s*\(\d+\)/g) || []);
     const storedSet = new Set(stored.map((s) => s.trim()));
     const currentSet = new Set(current);
     const created = current.filter((c) => !storedSet.has(c));
@@ -89,9 +86,8 @@ export async function diffWorld({ config, store, llm, log, rest }) {
       if (created.length) lines.push(`New channels appeared: ${created.join(', ')}`);
       if (deleted.length) {
         lines.push(`Channels deleted: ${deleted.join(', ')}`);
-        for (const dead of deleted) {
-          const id = dead.match(/\((\d+)\)/)?.[1];
-          if (!id) continue;
+        const deadIds = deleted.flatMap((d) => [...d.matchAll(/\((\d+)\)/g)].map((m) => m[1]));
+        for (const id of deadIds) {
           for (const m of store.channelTop(id, 50)) {
             if (!m.pinned) store.decayMemory(m.id);
           }
@@ -108,8 +104,7 @@ export async function diffWorld({ config, store, llm, log, rest }) {
     const emojiNames = emojis.map((e) => `:${e.name}:`).sort();
     const stored = new Set(
       refRows(store, '[ref:emojis]').flatMap((r) => r.content.split('\n').slice(1).join(' ').match(/:[^:\s]+:/g) || [])
-    );
-    const fresh = emojis.filter((e) => !stored.has(`:${e.name}:`));
+    );    const fresh = emojis.filter((e) => !stored.has(`:${e.name}:`));
 
     for (const e of fresh) {
       const url = `https://cdn.discordapp.com/emojis/${e.id}.${e.animated ? 'gif' : 'png'}`;

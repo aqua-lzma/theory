@@ -28,6 +28,12 @@ function compactMessage(m) {
   };
 }
 
+// Discord's search endpoint expects ISO timestamps in before/after (unlike the
+// history routes, which take snowflakes).
+function snowflakeToIso(sf) {
+  return new Date(Number((BigInt(sf) >> 22n) + DISCORD_EPOCH)).toISOString();
+}
+
 export function createDiscordTools(ctx) {
   const { client, config, llm, current } = ctx;
 
@@ -85,9 +91,9 @@ export function createDiscordTools(ctx) {
         const params = new URLSearchParams({ content: query });
         if (author_id) params.set('author_id', String(author_id));
         const b = dateOrSnowflakeToSnowflake(before);
-        if (b) params.set('before', b);
+        if (b) params.set('before', snowflakeToIso(b));
         const a = dateOrSnowflakeToSnowflake(after);
-        if (a) params.set('after', a);
+        if (a) params.set('after', snowflakeToIso(a));
         params.set('offset', String(Math.max(page, 0) * 25));
 
         const res = await client.rest.get(`/guilds/${guild.id}/messages/search?${params}`);
@@ -272,6 +278,7 @@ export function createDiscordTools(ctx) {
       },
       handler: async ({ message_id, channel_id, emoji }) => {
         if (!emoji) throw new Error('emoji is required');
+        if (config.dryRun) return { ok: true, dryRun: true, emoji };
         const channel = await resolveChannel(channel_id);
         const message = await channel.messages.fetch(String(message_id));
         await message.react(emoji);

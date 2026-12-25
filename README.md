@@ -96,7 +96,7 @@ the dreamer keeps them fresh (and describes new emojis with vision).
 
 | key | meaning | default |
 |---|---|---|
-| `model.id` | OpenRouter model slug for chat | `qwen/qwen3.8-27b` |
+| `model.id` | OpenRouter model slug for chat | `mistralai/mistral-small-2603` |
 | `model.dreamModel` | model for nightly consolidation dreams | falls back to `model.id` |
 | `model.visionModel` | model for `look_at_image` and emoji vision | `qwen/qwen3.8-27b` |
 | `model.reasoning` | reasoning effort: `none` (default) / `low` / `medium` / `high` | `none` |
@@ -114,7 +114,7 @@ the dreamer keeps them fresh (and describes new emojis with vision).
 
 ## Slash commands
 
-`/flush-channel` (administrator-only): empties theory's channel-scoped memories for
+`/flush-channel` (manage-server or application owner): empties theory's channel-scoped memories for
 a channel and resets its channel state — the equivalent of wiping its short-term
 memory of that channel. All slash commands left by a predecessor bot on the same
 application are wiped and replaced on boot.
@@ -140,8 +140,9 @@ sqlite3 data/bot.sqlite "SELECT started_at, stats_json FROM dream_log ORDER BY i
 
 ## Notes & known limits
 
-- `search_messages` is a POC: it scans recent history in-process. Deep/semantic
-  search wants embeddings (sqlite-vec) — planned.
+- `search_messages` guild mode uses Discord's search endpoint (25/page, paginated); the
+  per-channel mode scans the last 100 messages in-process. Semantic (embedding) search
+  is a possible upgrade for the channel mode.
 - `get_user` asks for status on demand via REST (`with_presences`); Discord only
   includes it when the application has the Presence intent toggle granted,
   otherwise the field is `unknown`.

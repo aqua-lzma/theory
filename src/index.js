@@ -19,6 +19,14 @@ async function main() {
   const config = loadConfig();
   const log = createLogger(config.logLevel);
 
+  // Safety nets: a stray rejection is logged (systemd keeps us alive), an uncaught
+  // exception exits so systemd restarts the service cleanly.
+  process.on('unhandledRejection', (reason) => log.error({ err: reason }, 'unhandled rejection'));
+  process.on('uncaughtException', (err) => {
+    log.error({ err }, 'uncaught exception — exiting for restart');
+    process.exit(1);
+  });
+
   if (!config.openrouterKey) {
     log.error('OPENROUTER_API_KEY is not set — copy .env.example to .env and fill it in');
     process.exit(1);

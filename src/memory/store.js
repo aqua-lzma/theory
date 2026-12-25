@@ -133,6 +133,7 @@ export function makeStore(db) {
   // Links a main id with alt ids (stored symmetrically) and applies the mass retag
   // retroactively: every memory tagged the main id gains the aliases, and every
   // memory tagged an alias gains the main id — memories follow the person.
+  // Tag names are refreshed from the directory for both ids afterwards.
   function linkUsers(user_id, alias_ids = []) {
     const main = String(user_id);
     if (!/^\d{15,21}$/.test(main)) throw new Error('user_id must be a Discord user id');
@@ -154,6 +155,11 @@ export function makeStore(db) {
         db.prepare(
           'INSERT OR IGNORE INTO memory_users (memory_id, user_id, username, nickname) SELECT memory_id, ?, username, nickname FROM memory_users WHERE user_id = ?'
         ).run(main, alias);
+        // refresh the copied tag names from the directory
+        for (const uid of [main, alias]) {
+          const u = stmt.getUser.get(uid);
+          if (u) stmt.renameTagSweep.run({ id: uid, username: u.username, nickname: u.display_name });
+        }
       }
     })();
     return { linked: aliases.length };
@@ -169,18 +175,6 @@ export function makeStore(db) {
     return [...out];
   }
 
-  // Replaces the tag set of one memory.
-  function setMemoryScope(id, scope, channel_id = null) {
-    if (!['guild', 'user', 'channel'].includes(scope)) throw new Error(`invalid scope: ${scope}`);
-    db.prepare('UPDATE memories SET scope = @scope, channel_id = @channel_id, user_id = NULL WHERE id = @id').run({
-      id,
-      scope,
-      channel_id: scope === 'channel' ? channel_id : null,
-    });
-    return getMemory(id);
-  }
-
-  // Dream merge: union the tags of absorbed memories into the survivor BEFORE
   // Replaces the tag set of one memory, filling names from the member directory.
   function setMemoryUsers(id, userIds = []) {
     const tags = [...new Set((Array.isArray(userIds) ? userIds : []).map(String).filter((u) => /^\d{15,21}$/.test(u)))];
@@ -353,12 +347,13 @@ export function makeStore(db) {
     writeMemory,
     getMemory,
     setMemoryUsers,
-    setMemoryScope,
     syncMemberTags,
     clearChannelData,
     mergeMemoryUsers,
     linkUsers,
     expandUserIds,
+    referenceRows: (marker) =>
+      db.prepare("SELECT * FROM memories WHERE kind = 'reference' AND content LIKE ? || '%' ORDER BY id").all(marker),
     searchMemories,
     listMemories,
     updateMemory,
@@ -375,8 +370,8 @@ export function makeStore(db) {
     getChannelState: (channelId) => stmt.getChannelState.get(channelId),
     recordLlmCall: (call) => stmt.recordLlmCall.run({ at: nowIso(), ...call }),
     startDream: () => Number(stmt.startDream.run({ now: nowIso() }).lastInsertRowid),
-    finishDream: (id, stats) =>
-      stmt.finishDream.run({ id, now: nowIso(), stats: JSON.stringify(stats ?? {}) }),
+    finishDream: (id, stats, finishedAt) =>
+      stmt.finishDream.run({ id, now: finishedAt ?? nowIso(), stats: JSON.stringify(stats ?? {}) }),
     lastDream: () => stmt.lastDream.get(),
     listUpdatedSince: (iso) => stmt.listUpdatedSince.all(iso),
     transaction: (fn) => db.transaction(fn),

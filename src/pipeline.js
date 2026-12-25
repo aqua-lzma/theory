@@ -4,6 +4,7 @@
 // Each generation gets a correlation id (`gen`); its header + tabbed trace (tool
 // calls, scratch text, nudges) is logged so a whole trigger->reply cycle reads top
 // to bottom in the log.
+import { randomUUID } from 'node:crypto';
 import { buildTranscript } from './discord/transcript.js';
 import { sendPersonaMessage } from './discord/send.js';
 import { assembleMemoryBlock } from './memory/assemble.js';
@@ -15,11 +16,11 @@ export function createPipeline({ config, log, llm, store, client }) {
   return async function generate(job) {
     const { channel, trigger, triggerMessage, via = 'mention' } = job;
     const guild = channel.guild;
-    const gen = Math.random().toString(36).slice(2, 8);
+    const gen = randomUUID().slice(0, 8);
 
     const triggerNote =
       trigger === 'mention'
-        ? `${via === 'reply' ? 'reply to theory' : '@mention'} by ${triggerMessage?.author?.username ?? 'someone'} (${triggerMessage?.author?.id ?? '?'}) -> reply to msg ${triggerMessage?.id ?? '?'} in #${channel.name}`
+        ? `${via === 'reply' ? 'reply to bot' : '@mention'} by ${triggerMessage?.author?.username ?? 'someone'} (${triggerMessage?.author?.id ?? '?'}) -> reply to msg ${triggerMessage?.id ?? '?'} in #${channel.name}`
         : `proactive roll (chance ${config.proactive.chance} every ${config.proactive.intervalMinutes}m) in #${channel.name}`;
     log.info({ gen, trigger, via, channel: channel.id }, `gen ${gen} | trigger: ${triggerNote}`);
 

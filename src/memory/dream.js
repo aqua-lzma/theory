@@ -28,6 +28,9 @@ Rules:
 export async function runDream({ config, log, llm, store }) {
   const last = store.lastDream();
   const sinceMs = last?.finished_at ? Date.parse(last.finished_at) : 0;
+  // The cursor is captured NOW and persisted as this dream's finished_at — anything
+  // updated while the dream runs is picked up by the next one (no race).
+  const listedAt = nowIso();
   const dreamId = store.startDream();
 
   try {
@@ -43,9 +46,11 @@ export async function runDream({ config, log, llm, store }) {
       }
     }
 
-    const mems = store.listUpdatedSince(new Date(sinceMs).toISOString());
+    const mems = store
+      .listUpdatedSince(new Date(sinceMs).toISOString())
+      .filter((m) => m.kind !== 'reference'); // reference rows are the world snapshot, maintained by the diff below
     if (!mems.length && !worldLines.length) {
-      store.finishDream(dreamId, { skipped: 'no memories changed and no world diffs' });
+      store.finishDream(dreamId, { skipped: 'no memories changed and no world diffs' }, listedAt);
       log.info('dream skipped — nothing new');
       return { skipped: true };
     }
@@ -67,11 +72,11 @@ export async function runDream({ config, log, llm, store }) {
 
     const ops = parseDreamOps(res.choices?.[0]?.message?.content || '');
     const stats = applyDreamOps({ store, ops });
-    store.finishDream(dreamId, { memoriesReviewed: memLines.length, worldChanges: worldLines.length, ops: stats });
+    store.finishDream(dreamId, { memoriesReviewed: memLines.length, worldChanges: worldLines.length, ops: stats }, listedAt);
     log.info({ ...stats, memoriesReviewed: memLines.length, worldChanges: worldLines.length }, 'dream complete');
     return stats;
   } catch (err) {
-    store.finishDream(dreamId, { error: err.message });
+    store.finishDream(dreamId, { error: err.message }, listedAt);
     throw err;
   }
 }
@@ -90,6 +95,8 @@ Produce the ops JSON now.`;
 }
 
 // qwen3-style models may emit <think>…</think> reasoning before the JSON — strip it.
+const nowIso = () => new Date().toISOString();
+
 export function parseDreamOps(text) {
   const cleaned = String(text || '')
     .replace(/<think>[\s\S]*?<\/think>/gi, '')
@@ -106,8 +113,10 @@ export function parseDreamOps(text) {
 
 export function applyDreamOps({ store, ops }) {
   const stats = { merge: 0, delete: 0, promote: 0, decay: 0, invalid: 0 };
-  const idsOf = (op) =>
-    Array.isArray(op.ids) ? op.ids.map(Number).filter(Number.isSafeInteger) : Number.isSafeInteger(Number(op.id)) ? [Number(op.id)] : [];
+  const idsOf = (op) => {
+    const raw = Array.isArray(op.ids) ? op.ids : op.id != null ? [op.id] : [];
+    return raw.map(Number).filter((n) => Number.isSafeInteger(n) && n > 0);
+  };
 
   store.transaction(() => {
     for (const op of Array.isArray(ops) ? ops : []) {
@@ -123,18 +132,22 @@ export function applyDreamOps({ store, ops }) {
             } else stats.invalid++;
             break;
           }
-          case 'delete':
-            for (const id of idsOf(op)) store.deleteMemory(id);
-            stats.delete++;
+          case 'delete': {
+            let n = 0;
+            for (const id of idsOf(op)) if (store.deleteMemory(id)) n++;
+            stats.delete += n;
             break;
+          }
           case 'promote':
             for (const id of idsOf(op)) store.promoteMemory(id);
             stats.promote++;
             break;
-          case 'decay':
-            for (const id of idsOf(op)) store.decayMemory(id);
-            stats.decay++;
+          case 'decay': {
+            let n = 0;
+            for (const id of idsOf(op)) if (store.decayMemory(id)) n++;
+            stats.decay += n;
             break;
+          }
           default:
             stats.invalid++;
         }

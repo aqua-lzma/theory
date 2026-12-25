@@ -41,7 +41,7 @@ consolidation; parse/apply ops are pure). Boot: `src/index.js`.
 |---|---|---|
 | `src/index.js` | boot order, login, intent-error hint | wiring a new subsystem |
 | `src/config.js` | load config.json + gitignored config.private.json overlay + prompts/*.md blocks, defaults, env overrides | adding a config key (update README table too) |
-| `src/db.js` | sqlite open + append-only MIGRATIONS | any schema change |
+| `src/db.js` | sqlite open + single clean base migration | schema changes (edit the base, rebuild the store) |
 | `src/memory/store.js` | ALL sql; scope validation; tags, aliases, decay/promote | new queries or memory semantics |
 | `src/memory/assemble.js` | memory block for the prompt + trim order + presence gating | memory budget/format changes |
 | `src/memory/dream.js` | librarian over changed memories, op parsing/application | dream behavior |
@@ -54,7 +54,7 @@ consolidation; parse/apply ops are pure). Boot: `src/index.js`.
 | `src/discord/commands.js` | slash commands: boot-time registry wipe + /flush-channel | command surface |
 | `src/discord/transcript.js` | transcript formatting (pure fn exported) | transcript format |
 | `src/discord/send.js` | chunking, delay, DRY_RUN (chunkMessage pure) | delivery behavior |
-| `src/prompt.js` | assembles system prompt (config persona + runtime facts) + user message | runtime context injection; static rules live in config.json |
+| `src/prompt.js` | assembles system prompt (prompts/*.md + runtime facts) + user message | runtime context injection; static rules live in prompts/system-prompt.md |
 | `src/pipeline.js` | orchestration of one generation | order of steps |
 | `src/queue.js` | concurrency policy | concurrency |
 | `test/*.test.js` | node:test unit tests | every behavior change |
@@ -71,8 +71,8 @@ consolidation; parse/apply ops are pure). Boot: `src/index.js`.
   catches and feeds `{ error }` back to the model as a tool result.
 - **Silence is a feature**: empty model output on a proactive trigger means
   "nothing to say" — never treat it as an error.
-- **Migrations are append-only**: add a new entry to `MIGRATIONS` in `db.js`,
-  never edit old ones.
+- **Schema is one clean base migration**: changes edit the base in `db.js` and are
+  applied to the server by hand-ALTER or store rebuild — no migration chains.
 - **Trim order for the memory block** (assemble.js): person sections first, then
   channel, then guild; pinned rows rank first in every query.
 - **`config.private.json` + `prompts/character.md` / `prompts/anchoring.md` are
@@ -91,9 +91,9 @@ consolidation; parse/apply ops are pure). Boot: `src/index.js`.
   makes an old config shape, schema, or file location obsolete, delete the old one
   outright — no fallbacks, no compat branches, nothing "kept for existing users." The
   DB schema lives as a single clean base migration in `db.js`; data-fix or migration
-  scripts never go into git — if the schema changes, edit the base schema and rebuild
-  the store on the server using the scripts in `scripts/` (the import and audit passes
-  reproduce the entire corpus from the tomoridb dumps). Prompt text lives only in
+  scripts never go into git — they live on the deploy host only. If the schema
+  changes, edit the base schema and hand-ALTER or rebuild the store on the server.
+  Prompt text lives only in
   `prompts/*.md` (`system-prompt.md` committed; `character.md` and `anchoring.md`
   gitignored) — nothing prompt-shaped belongs in config files.
 - **DRY_RUN**: `sendPersonaMessage` logs instead of sending; keep it the single
@@ -119,9 +119,8 @@ policy for non-mention triggers).
 `prompts/character.md` and `prompts/anchoring.md` (identity + standing notes —
 gitignored), and `config.private.json` for the name.
 
-**Schema change**: edit the base migration in `db.js` directly. On the server, rebuild
-the store (`node scripts/import-tomori.js` → `apply-audit` → `apply-strict`, then the
-tag mappings) or hand-ALTER — whichever is faster.
+**Schema change**: edit the base migration in `db.js` directly. On the server, hand-ALTER
+the store or rebuild it with your operator-side scripts — whichever is faster.
 
 **Debug spend**: `sqlite3 data/bot.sqlite "SELECT purpose, COUNT(*), SUM(cost) FROM llm_calls GROUP BY purpose"`.
 
