@@ -1,0 +1,123 @@
+# AGENTS.md — codebase map for agents
+
+Read this file first. It is the navigation layer: find the file you need here,
+read only that file, make your change. Don't read the whole tree to "get context" —
+that's what this map is for. When you add or move code, update this file in the
+same change.
+
+## What this project is
+
+A single-persona Discord bot (discord.js v14) whose replies come from an
+OpenRouter chat model with tool calling. It behaves like a normal member:
+triggered by @mentions or a rare random roll, with persistent memory in SQLite
+(guild / user / channel scopes) and a nightly "dream" consolidation job.
+
+## Data flow (one generation)
+
+```
+trigger                     one job = { channel, trigger, triggerMessage? }
+  ├─ mention   src/discord/listen.js        (messageCreate, @bot in allowed channel)
+  └─ proactive src/triggers/proactive.js    (interval + chance + guardrails)
+        │
+        ▼
+src/queue.js                one generation at a time; proactive dropped if busy,
+        │                   mentions coalesce to one pending job
+        ▼
+src/pipeline.js             the orchestrator — start reading here
+        ├─ src/discord/transcript.js      last N messages → chat log (pure fn: formatTranscript)
+        ├─ src/memory/assemble.js         three memory scopes → "Things you remember" block
+        ├─ src/prompt.js                  system + user message text
+        ├─ src/llm/loop.js                model ↔ tools until text/silence/cap
+        │     └─ src/llm/tools/…          registry.js + discord.js + memory.js
+        └─ src/discord/send.js            chunk ≤1900, typing + delay, DRY_RUN aware
+```
+
+Schedulers: `src/triggers/dream.js` → `src/memory/dream.js` (nightly
+consolidation; parse/apply ops are pure). Boot: `src/index.js`.
+
+## File map
+
+| file | responsibility | touch when… |
+|---|---|---|
+| `src/index.js` | boot order, login, intent-error hint | wiring a new subsystem |
+| `src/config.js` | load config.json + gitignored config.private.json overlay (persona, guild, channels), defaults, env overrides | adding a config key (update README table too) |
+| `src/db.js` | sqlite open + append-only MIGRATIONS | any schema change |
+| `src/memory/store.js` | ALL sql; scope validation; decay/promote | new queries or memory semantics |
+| `src/memory/assemble.js` | memory block for the prompt + trim order | memory budget/format changes |
+| `src/memory/dream.js` | librarian over changed memories (no message reads), op parsing/application | dream behavior |
+| `src/llm/client.js` | OpenRouter call + usage/cost logging | switching SDK/endpoint |
+| `src/llm/loop.js` | tool loop, silence semantics | loop policy (caps, nudges) |
+| `src/llm/tools/discord.js` | search/read/get_user/list_channels/react | new Discord capability |
+| `src/llm/tools/memory.js` | memory_write/search/list/update/delete | new memory capability |
+| `src/discord/listen.js` | messageCreate: tracking + mention trigger | trigger rules |
+| `src/discord/transcript.js` | transcript formatting (pure fn exported) | transcript format |
+| `src/discord/send.js` | chunking, delay, DRY_RUN (chunkMessage pure) | delivery behavior |
+| `src/prompt.js` | assembles system prompt (config persona + runtime facts) + user message | runtime context injection; static rules live in config.json |
+| `src/pipeline.js` | orchestration of one generation | order of steps |
+| `src/queue.js` | concurrency policy | concurrency |
+| `test/*.test.js` | node:test unit tests | every behavior change |
+
+## Conventions & invariants (don't break these)
+
+- **ESM only** (`"type": "module"`), Node ≥ 20, no build step, no TypeScript.
+- **All SQL lives in `src/memory/store.js`.** Other modules never see the db handle.
+- **Timestamps are ISO UTC strings written from JS** (`nowIso()`), never
+  `datetime('now')` — so `Date.parse` works on everything read back.
+- **Memory scope rules** are enforced in `store.writeMemory`: `user` needs
+  `user_id`, `channel` needs `channel_id`, `guild` has neither.
+- **Tool errors are returned, not thrown**: handlers may `throw`; `loop.js`
+  catches and feeds `{ error }` back to the model as a tool result.
+- **Silence is a feature**: empty model output on a proactive trigger means
+  "nothing to say" — never treat it as an error.
+- **Migrations are append-only**: add a new entry to `MIGRATIONS` in `db.js`,
+  never edit old ones.
+- **Trim order for the memory block** (assemble.js): person sections first, then
+  channel, then guild; pinned rows rank first in every query.
+- **`config.private.json` is gitignored** — persona text, guild id and channel ids
+  live only there (and on the server). The repo must contain no persona-specific info.
+- **Persona and memories are strictly separate** — the snapshot's persona/prompt
+  sections are the source of truth for config; server memories never shape them.
+- **DRY_RUN**: `sendPersonaMessage` logs instead of sending; keep it the single
+  choke point for outgoing text.
+
+## Recipes
+
+**Add a tool** (e.g. `pin_message`):
+1. Add `{ name, description, parameters (JSON Schema), handler }` to the array in
+   `src/llm/tools/discord.js` (or `memory.js` for memory ops). `ctx` gives you
+   `{ client, config, log, store, current: { channel, guild, trigger } }`.
+2. Handler returns a plain object or throws — the loop handles both.
+3. No registration needed elsewhere; `registry.js` picks the array up.
+4. If it's testable pure logic, export it and add a test.
+
+**Add a trigger**: mirror `src/triggers/proactive.js` — a module exporting
+`startX({ config, log, client, store, enqueue })` that calls
+`enqueue({ channel, trigger: 'x' })`; wire it in `src/index.js`; handle the new
+trigger name in `src/prompt.js` (buildUserMessage) and `src/queue.js` (dropping
+policy for non-mention triggers).
+
+**Change the persona**: edit `config.private.json` (`persona.*`) — never committed.
+Keep the *rules* in `persona.systemPrompt`; keep the *character* in `persona.character`.
+
+**Schema change**: append to `MIGRATIONS` in `db.js`, adjust `store.js`, add/extend
+a store test. `PRAGMA user_version` makes it idempotent.
+
+**Debug spend**: `sqlite3 data/bot.sqlite "SELECT purpose, COUNT(*), SUM(cost) FROM llm_calls GROUP BY purpose"`.
+
+## Testing rules
+
+- `npm test` runs `node --test test/` — no network, no tokens, in-memory sqlite.
+- Pure logic is exported for tests: `formatTranscript`, `chunkMessage`,
+  `dateOrSnowflakeToSnowflake`, `parseDreamOps`, `applyDreamOps`. Keep new logic
+  pure where possible and test the pure part.
+- `test/imports.test.js` imports every module (except `index.js`, which runs
+  main) to catch syntax/import breakage — add new modules there.
+
+## Known limits / roadmap
+
+- `search_messages` scans recent history in-process → replace with embeddings
+  (sqlite-vec) + keep keyword fallback.
+- Notes/intentions (magic-context style) not yet modeled — would be a new table +
+  tools (`note_write/list/dismiss`).
+- Single guild by design; multi-guild = add `guild_id` to memories/users/channel_state.
+- Slash-command admin surface (`/memory list`, `/reload`) not built.

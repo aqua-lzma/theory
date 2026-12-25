@@ -1,0 +1,59 @@
+// Entry point: config -> db -> llm -> login -> pipeline -> queue -> discord
+// listeners -> schedulers. Schedulers start after login so they always hold the
+// live client.
+import 'dotenv/config';
+import { loadConfig } from './config.js';
+import { createLogger } from './logger.js';
+import { openDb } from './db.js';
+import { makeStore } from './memory/store.js';
+import { createLlm } from './llm/client.js';
+import { createPipeline } from './pipeline.js';
+import { createQueue } from './queue.js';
+import { createClient } from './discord/client.js';
+import { attachListeners } from './discord/listen.js';
+import { startProactive } from './triggers/proactive.js';
+import { startDreamer } from './triggers/dream.js';
+
+async function main() {
+  const config = loadConfig();
+  const log = createLogger(config.logLevel);
+
+  if (!config.openrouterKey) {
+    log.error('OPENROUTER_API_KEY is not set — copy .env.example to .env and fill it in');
+    process.exit(1);
+  }
+  if (!config.discordToken) {
+    log.error('DISCORD_TOKEN is not set — copy .env.example to .env and fill it in');
+    process.exit(1);
+  }
+
+  const db = openDb(config.databasePath);
+  const store = makeStore(db);
+  const llm = createLlm({ config, store, log });
+
+  const client = createClient({ config, log });
+  try {
+    await client.login(config.discordToken);
+  } catch (err) {
+    if (/disallowed intents/i.test(String(err))) {
+      log.error(
+        'Discord rejected the intents. Open the Developer Portal → your app → Bot → ' +
+          'Privileged Gateway Intents and enable the Message Content Intent.'
+      );
+    }
+    throw err;
+  }
+
+  const pipeline = createPipeline({ config, log, llm, store, client });
+  const enqueue = createQueue({ run: pipeline, log });
+  attachListeners({ client, config, log, store, enqueue });
+  startProactive({ config, log, client, store, enqueue });
+  startDreamer({ config, log, client, store, llm });
+
+  if (config.dryRun) log.warn('DRY_RUN is on — outgoing messages will be logged, not sent');
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

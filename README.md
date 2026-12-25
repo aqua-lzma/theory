@@ -1,0 +1,133 @@
+# theory
+
+A Discord persona bot bridging [discord.js](https://discord.js.org) and
+[OpenRouter](https://openrouter.ai): a character with persistent memory that lives
+in your server like a normal member — it reads the room, remembers people, and
+speaks when @'d or when it feels like it.
+
+## How it works
+
+Every generation assembles one window and hands it to the model:
+
+1. **System prompt** — persona system prompt + character sheet + orientation (server, channel, time) + memory block
+2. **Transcript** — the last 80 messages of the channel, formatted like a chat log (names, ids, replies, attachments)
+3. **Memory block** — guild long-term memories, channel short-term memories, and per-user memories for every author in the window
+4. **Tools** — the model can search history, read other channels, look up users, react, and read/write its three memory scopes
+
+Triggers: an **@mention** (replies directly) or a **random roll** (default: every
+8h tick, 20% chance, guardrailed by recent activity + cooldown; posts a plain
+message). A nightly **dream** job consolidates the memory store (merge / prune /
+decay / promote) — it works purely on memories, never raw messages.
+
+## Private configuration (`config.private.json`)
+
+The repository contains no persona-specific information. Persona text and server
+ids live in `config.private.json` (gitignored — never commit or push it) next to
+`config.json`; `src/config.js` deep-merges it over the repo defaults.
+
+```json
+{
+  "persona": {
+    "name": "…",
+    "systemPrompt": "…the full behavioral prompt, given to every generation…",
+    "character": "…the character sheet, injected as its own 'Who you are' section…"
+  },
+  "guildId": "…",
+  "channels": { "allowed": [], "watched": [] }
+}
+```
+
+- `persona.systemPrompt` and `persona.character` are kept deliberately separate:
+  rules and etiquette in the prompt, identity in the character sheet.
+- `guildId` is optional (boot-time sanity check only).
+- `channels.allowed` — channels where mentions trigger a reply; **empty = all
+  channels**. `watched` defaults to `allowed`.
+
+## Tools
+
+The model sees these tools each generation:
+
+| tool | what it does |
+|---|---|
+| `search_messages` | keyword search over recent channel history (case-insensitive, all words must match) |
+| `read_channel` | read recent messages of any channel the bot can see |
+| `get_user` | profile lookup: avatar, nickname, roles, join date, status (fetched on request) |
+| `list_channels` | visible channels with ids/topics, plus the server's custom emoji names |
+| `react` | react to a message with an emoji |
+| `memory_write` | save a durable fact — scope `user` / `channel` / `guild` |
+| `memory_search` | keyword search over the memory store |
+| `memory_list` | browse memories, newest first |
+| `memory_update` | rewrite one memory by id |
+| `memory_delete` | delete one memory by id |
+
+## Setup
+
+1. **Discord app**: [Developer Portal](https://discord.com/developers/applications) → New Application → Bot.
+   Enable the **Message Content** privileged intent — login fails without it.
+   Server Members / Presence are intentionally *not* required (status is fetched
+   on request; enable the Presence toggle if you want `get_user` to see status).
+2. **Invite the bot**: OAuth2 → URL Generator → scope `bot`; permissions: View Channels, Send Messages, Read Message History, Add Reactions.
+3. **OpenRouter key**: <https://openrouter.ai/keys>.
+4. `cp .env.example .env` and fill in `DISCORD_TOKEN` + `OPENROUTER_API_KEY`.
+5. Create `config.private.json` (see above) and tune `config.json` if needed.
+6. `npm install`
+7. Try it without sending anything: `npm run dry`, then @ the bot in your channel — it logs what it *would* send.
+8. `npm start`
+
+## Scripts
+
+| command | what it does |
+|---|---|
+| `npm start` | run the bot |
+| `npm run dry` | same, with `DRY_RUN=1` (no messages are sent) |
+| `npm run dream` | force a memory-consolidation dream now, print stats (no Discord connection needed) |
+| `npm test` | unit tests (no network, no tokens needed) |
+
+## Configuration reference (`config.json`)
+
+| key | meaning | default |
+|---|---|---|
+| `model.id` | OpenRouter model slug for chat | `qwen/qwen3.8-27b` |
+| `model.dreamModel` | model for nightly consolidation dreams | falls back to `model.id` |
+| `model.temperature` / `model.maxTokens` | sampling + reply length cap | `0.9` / `800` |
+| `window.messageLimit` / `window.maxMessageChars` | transcript size | `80` / `300` |
+| `memory.budgetChars` | total memory block budget (~4 chars/token) | `10000` |
+| `memory.guildTop` / `channelTop` / `perUserTop` | rows fetched per scope | `10` / `10` / `5` |
+| `tools.maxIterations` | tool-loop round-trips before forcing an answer | `6` |
+| `tools.searchScan` | messages scanned per `search_messages` call | `200` |
+| `proactive.intervalMinutes` / `proactive.chance` | roll every N minutes, speak on P of rolls | `480` / `0.2` |
+| `proactive.minHumanMessages` / `humanActivityWindowMinutes` | "room is alive" guardrail | `3` / `240` |
+| `proactive.cooldownMinutes` / `proactive.channelId` | anti-spam + target channel (defaults to first allowed channel) | `120` / `""` |
+| `dream.enabled` / `dream.intervalHours` | memory-store consolidation schedule | `true` / `24` |
+| `send.maxChunks` / `minDelayMs` / `maxDelayMs` / `typing` | delivery style | `3` / `2000` / `6000` / `true` |
+| `dryRun` | log instead of send (also `DRY_RUN=1` env) | `false` |
+
+## Data
+
+SQLite at `data/bot.sqlite` (override with `DB_PATH`), WAL mode, migrated via
+`PRAGMA user_version`. Tables: `memories` (three scopes, strength + pinned),
+`users`, `channel_state` (cooldowns), `llm_calls` (tokens + cost per request),
+`dream_log`.
+
+Handy ops queries:
+
+```sh
+# spend by purpose
+sqlite3 data/bot.sqlite "SELECT purpose, COUNT(*), SUM(total_tokens), SUM(cost) FROM llm_calls GROUP BY purpose"
+# everything the bot currently believes
+sqlite3 data/bot.sqlite "SELECT id, scope, kind, strength, pinned, content FROM memories ORDER BY scope, strength DESC"
+# dream history
+sqlite3 data/bot.sqlite "SELECT started_at, stats_json FROM dream_log ORDER BY id DESC LIMIT 10"
+```
+
+## Notes & known limits
+
+- `search_messages` is a POC: it scans recent history in-process. Deep/semantic
+  search wants embeddings (sqlite-vec) — planned.
+- `get_user` asks for status on demand via REST (`with_presences`); Discord only
+  includes it when the application has the Presence intent toggle granted,
+  otherwise the field is `unknown`.
+- The bot is single-guild by design (memories carry no guild id). Multi-guild
+  would mean adding `guild_id` everywhere — deliberate non-goal for now.
+
+Agent-facing architecture map: see `AGENTS.md`.

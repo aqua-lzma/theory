@@ -1,0 +1,85 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { formatTranscript } from '../src/discord/transcript.js';
+import { chunkMessage, resolvePings } from '../src/discord/send.js';
+
+function mkMsg(id, { authorId, name, content, bot = false, created = 0, replyTo = null, attachments = [] }) {
+  return {
+    id,
+    author: { id: authorId, username: name, globalName: name, bot },
+    member: null,
+    content,
+    createdTimestamp: created,
+    reference: replyTo ? { messageId: replyTo } : null,
+    attachments: new Map(attachments.map((a) => [a.id, a])),
+    embeds: [],
+  };
+}
+
+test('formats oldest-first with ids and mention resolution', () => {
+  const t0 = new Date('2026-01-01T12:00:00').getTime();
+  const msgs = [
+    mkMsg('m1', { authorId: '1', name: 'alice', content: 'hello', created: t0 }),
+    mkMsg('m2', { authorId: '2', name: 'bob', content: 'hi <@1>', created: t0 + 60_000 }),
+  ];
+  const lines = formatTranscript(msgs, { maxChars: 300 }).split('\n');
+  assert.equal(lines.length, 2);
+  assert.match(lines[0], /alice \(1\): hello/);
+  assert.match(lines[1], /bob \(2\): hi @alice/);
+});
+
+test('marks bots, self, replies, attachments; truncates long content', () => {
+  const t0 = new Date('2026-01-01T12:00:00').getTime();
+  const msgs = [
+    mkMsg('m1', {
+      authorId: '1',
+      name: 'alice',
+      content: 'look at this',
+      created: t0,
+      attachments: [{ id: 'a1', name: 'cat.png' }],
+    }),
+    mkMsg('m2', { authorId: '99', name: 'SomeBot', content: 'beep', bot: true, created: t0 + 1000, replyTo: 'm1' }),
+    mkMsg('m3', { authorId: '1', name: 'alice', content: 'x'.repeat(500), created: t0 + 2000 }),
+  ];
+  const lines = formatTranscript(msgs, { maxChars: 50, selfId: '99' }).split('\n');
+  assert.match(lines[0], /\[attachment: cat\.png\]/);
+  assert.match(lines[1], /SomeBot \(99\) \[bot,you\] ↪ replying to alice: beep/);
+  assert.ok(lines[2].length <= 80);
+  assert.match(lines[2], /…$/);
+});
+
+test('empty content renders a placeholder', () => {
+  const msgs = [mkMsg('m1', { authorId: '1', name: 'alice', content: '' })];
+  assert.match(formatTranscript(msgs, { maxChars: 50 }), /\(no text\)/);
+});
+
+test('chunkMessage keeps every paragraph and respects the limit', () => {
+  const text = Array.from({ length: 30 }, (_, i) => `para ${i} — ${'x'.repeat(40)}`).join('\n');
+  const chunks = chunkMessage(text, 100);
+  assert.ok(chunks.length > 1);
+  for (const c of chunks) assert.ok(c.length <= 100);
+  assert.equal(chunks.join('\n'), text);
+});
+
+test('chunkMessage hard-splits huge paragraphs', () => {
+  const chunks = chunkMessage('y'.repeat(250), 100);
+  assert.deepEqual(chunks.map((c) => c.length), [100, 100, 50]);
+});
+
+test('chunkMessage returns single chunk for short text', () => {
+  assert.deepEqual(chunkMessage('short', 100), ['short']);
+});
+
+test('resolvePings converts @Name to real mentions, longest first', () => {
+  const names = new Map([
+    ['111', 'aqua'],
+    ['222', "aqua's ashes"],
+    ['333', 'Kshat'],
+    ['444', 'everyone'],
+  ]);
+  assert.equal(
+    resolvePings('hey @Kshat and @aqua, cc @AQUA, ping @aqua\'s ashes please @everyone', names),
+    'hey <@333> and <@111>, cc <@111>, ping <@222> please @everyone'
+  );
+  assert.equal(resolvePings('no names @unknown', names), 'no names @unknown');
+});

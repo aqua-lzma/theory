@@ -1,0 +1,32 @@
+{
+  "persona": {
+    "name": "",
+    "systemPrompt": "",
+    "character": ""
+  },
+  "model": {
+    "id": "qwen/qwen3.8-27b",
+    "temperature": 0.9,
+    "maxTokens": 800,
+    "dreamModel": "qwen/qwen3.8-27b"
+  },
+  "channels": {
+    "allowed": [],
+    "watched": []
+  },
+  "window": { "messageLimit": 80, "maxMessageChars": 300 },
+  "memory": { "budgetChars": 10000, "guildTop": 10, "channelTop": 10, "perUserTop": 5 },
+  "tools": { "maxIterations": 6, "searchScan": 200 },
+  "proactive": {
+    "enabled": true,
+    "intervalMinutes": 480,
+    "chance": 0.2,
+    "minHumanMessages": 3,
+    "humanActivityWindowMinutes": 240,
+    "cooldownMinutes": 120,
+    "channelId": ""
+  },
+  "dream": { "enabled": true, "intervalHours": 24 },
+  "send": { "maxChunks": 3, "minDelayMs": 2000, "maxDelayMs": 6000, "typing": true },
+  "dryRun": false
+}

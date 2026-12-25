@@ -1,17 +1,26 @@
 {
   "name": "theory",
-  "version": "1.0.0",
-  "description": "Discord.js / Gemini GenAI chatbot",
-  "license": "WTFPL",
-  "author": "aqua-lzma",
+  "version": "0.1.0",
+  "description": "Discord persona bot bridging discord.js and OpenRouter — a character with memory that lives in your server like a normal member.",
   "type": "module",
-  "main": "app.js",
-  "dependencies": {
-    "@openrouter/sdk": "^0.2.11",
-    "discord.js": "^14.24.2",
-    "lowdb": "^7.0.1"
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dry": "DRY_RUN=1 node src/index.js",
+    "dream": "node scripts/dream-now.js",
+    "test": "node --test test/"
   },
-  "devDependencies": {
-    "standard": "^17.1.2"
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.2.0",
+    "discord.js": "^14.16.3",
+    "dotenv": "^16.4.5",
+    "openai": "^4.77.0",
+    "pino": "^9.6.0"
+  },
+  "allowScripts": {
+    "better-sqlite3@11.10.0": true
   }
 }

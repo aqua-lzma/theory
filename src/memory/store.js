@@ -1,0 +1,224 @@
+// All SQLite access lives here — prepared statements over the tables from db.js.
+// Convention: timestamps are ISO UTC strings from nowIso(); memory scope rules are
+// enforced here (user scope needs user_id, channel scope needs channel_id).
+const nowIso = () => new Date().toISOString();
+
+function escapeLike(text) {
+  return text.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+export function makeStore(db) {
+  const stmt = {
+    insertMemory: db.prepare(`
+      INSERT INTO memories (scope, user_id, channel_id, kind, content, source, pinned, created_at, updated_at, last_hit_at)
+      VALUES (@scope, @user_id, @channel_id, @kind, @content, @source, @pinned, @now, @now, @now)
+    `),
+    getMemory: db.prepare('SELECT * FROM memories WHERE id = ?'),
+    guildTop: db.prepare(`
+      SELECT * FROM memories WHERE scope = 'guild'
+      ORDER BY pinned DESC, strength DESC, updated_at DESC LIMIT ?
+    `),
+    channelTop: db.prepare(`
+      SELECT * FROM memories WHERE scope = 'channel' AND channel_id = ?
+      ORDER BY pinned DESC, strength DESC, updated_at DESC LIMIT ?
+    `),
+    userTop: db.prepare(`
+      SELECT * FROM memories WHERE scope = 'user' AND user_id = ?
+      ORDER BY pinned DESC, strength DESC, updated_at DESC LIMIT ?
+    `),
+    updateTouchHits: db.prepare('UPDATE memories SET last_hit_at = @now WHERE id = @id'),
+    upsertUser: db.prepare(`
+      INSERT INTO users (user_id, username, display_name, avatar_url, first_seen, last_seen)
+      VALUES (@user_id, @username, @display_name, @avatar_url, @now, @now)
+      ON CONFLICT(user_id) DO UPDATE SET
+        username = COALESCE(excluded.username, users.username),
+        display_name = COALESCE(excluded.display_name, users.display_name),
+        avatar_url = COALESCE(excluded.avatar_url, users.avatar_url),
+        last_seen = @now
+    `),
+    touchHuman: db.prepare(`
+      INSERT INTO channel_state (channel_id, last_human_message_at) VALUES (@id, @now)
+      ON CONFLICT(channel_id) DO UPDATE SET last_human_message_at = excluded.last_human_message_at
+    `),
+    touchBot: db.prepare(`
+      INSERT INTO channel_state (channel_id, last_bot_message_at) VALUES (@id, @now)
+      ON CONFLICT(channel_id) DO UPDATE SET last_bot_message_at = excluded.last_bot_message_at
+    `),
+    getUser: db.prepare('SELECT * FROM users WHERE user_id = ?'),
+    getChannelState: db.prepare('SELECT * FROM channel_state WHERE channel_id = ?'),
+    recordLlmCall: db.prepare(`
+      INSERT INTO llm_calls (at, purpose, trigger, model, prompt_tokens, completion_tokens, total_tokens, cost, duration_ms)
+      VALUES (@at, @purpose, @trigger, @model, @prompt_tokens, @completion_tokens, @total_tokens, @cost, @duration_ms)
+    `),
+    startDream: db.prepare('INSERT INTO dream_log (started_at) VALUES (@now)'),
+    finishDream: db.prepare('UPDATE dream_log SET finished_at = @now, stats_json = @stats WHERE id = @id'),
+    lastDream: db.prepare('SELECT * FROM dream_log WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT 1'),
+    listUpdatedSince: db.prepare(
+      'SELECT * FROM memories WHERE updated_at > ? ORDER BY updated_at DESC LIMIT 200'
+    ),
+  };
+
+  function writeMemory({ scope, user_id = null, channel_id = null, kind = 'fact', content, source = 'model', pinned = 0 }) {
+    if (!['guild', 'user', 'channel'].includes(scope)) throw new Error(`invalid scope: ${scope}`);
+    if (scope === 'user' && !user_id) throw new Error('user-scoped memories need user_id');
+    if (scope === 'channel' && !channel_id) throw new Error('channel-scoped memories need channel_id');
+    if (scope === 'guild') {
+      user_id = null;
+      channel_id = null;
+    }
+    content = String(content || '').trim();
+    if (!content) throw new Error('memory content is empty');
+    if (content.length > 2000) content = content.slice(0, 2000);
+    const info = stmt.insertMemory.run({
+      scope,
+      user_id,
+      channel_id,
+      kind,
+      content,
+      source,
+      pinned: pinned ? 1 : 0,
+      now: nowIso(),
+    });
+    return Number(info.lastInsertRowid);
+  }
+
+  const getMemory = (id) => stmt.getMemory.get(id);
+
+  function searchMemories({ query, scope, user_id, channel_id, limit = 10 } = {}) {
+    if (!query || !query.trim()) throw new Error('query is required');
+    const params = { limit: Math.min(Math.max(limit, 1), 50) };
+    const words = query.trim().split(/\s+/).slice(0, 6);
+    const likes = words.map((w, i) => {
+      params[`w${i}`] = `%${escapeLike(w)}%`;
+      return `content LIKE @w${i} ESCAPE '\\'`;
+    });
+    const where = [`(${likes.join(' AND ')})`];
+    if (scope) {
+      where.push('scope = @scope');
+      params.scope = scope;
+    }
+    if (user_id) {
+      where.push('user_id = @user_id');
+      params.user_id = user_id;
+    }
+    if (channel_id) {
+      where.push('channel_id = @channel_id');
+      params.channel_id = channel_id;
+    }
+    const rows = db
+      .prepare(
+        `SELECT * FROM memories WHERE ${where.join(' AND ')}
+         ORDER BY pinned DESC, strength DESC, updated_at DESC LIMIT @limit`
+      )
+      .all(params);
+    touchHits(rows.map((r) => r.id));
+    return rows;
+  }
+
+  function listMemories({ scope, user_id, channel_id, limit = 25 } = {}) {
+    const where = [];
+    const params = { limit: Math.min(Math.max(limit, 1), 100) };
+    if (scope) {
+      where.push('scope = @scope');
+      params.scope = scope;
+    }
+    if (user_id) {
+      where.push('user_id = @user_id');
+      params.user_id = user_id;
+    }
+    if (channel_id) {
+      where.push('channel_id = @channel_id');
+      params.channel_id = channel_id;
+    }
+    const rows = db
+      .prepare(
+        `SELECT * FROM memories ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+         ORDER BY updated_at DESC LIMIT @limit`
+      )
+      .all(params);
+    touchHits(rows.map((r) => r.id));
+    return rows;
+  }
+
+  function touchHits(ids) {
+    for (const id of ids) stmt.updateTouchHits.run({ id, now: nowIso() });
+  }
+
+  function updateMemory(id, patch = {}) {
+    const sets = [];
+    const params = { id, now: nowIso() };
+    if (patch.content != null) {
+      let c = String(patch.content).trim();
+      if (!c) throw new Error('memory content is empty');
+      if (c.length > 2000) c = c.slice(0, 2000);
+      sets.push('content = @content');
+      params.content = c;
+    }
+    if (patch.pinned != null) {
+      sets.push('pinned = @pinned');
+      params.pinned = patch.pinned ? 1 : 0;
+    }
+    if (patch.strength != null) {
+      sets.push('strength = @strength');
+      params.strength = patch.strength;
+    }
+    if (!sets.length) return getMemory(id);
+    db.prepare(`UPDATE memories SET ${sets.join(', ')}, updated_at = @now WHERE id = @id`).run(params);
+    return getMemory(id);
+  }
+
+  const deleteMemory = (id) => db.prepare('DELETE FROM memories WHERE id = ?').run(id).changes > 0;
+
+  // Dream op: a user-scoped memory that keeps proving true becomes server-wide lore.
+  function promoteMemory(id) {
+    db.prepare(
+      `UPDATE memories SET scope = 'guild', user_id = NULL, channel_id = NULL,
+       strength = MIN(strength + 0.25, 1.5), updated_at = @now WHERE id = @id`
+    ).run({ id, now: nowIso() });
+  }
+
+  // Dream op: fade unimportant memories; unpinned ones below 0.2 are deleted outright.
+  function decayMemory(id) {
+    const row = db.prepare('SELECT pinned FROM memories WHERE id = ?').get(id);
+    if (!row) return false;
+    db.prepare('UPDATE memories SET strength = strength * 0.6, updated_at = @now WHERE id = @id').run({
+      id,
+      now: nowIso(),
+    });
+    const after = db.prepare('SELECT strength FROM memories WHERE id = ?').get(id);
+    if (!row.pinned && after && after.strength < 0.2) return deleteMemory(id);
+    return true;
+  }
+
+  function topForUsers(userIds, perUser) {
+    const grouped = {};
+    for (const id of userIds) grouped[id] = stmt.userTop.all(id, perUser);
+    return grouped;
+  }
+
+  return {
+    writeMemory,
+    getMemory,
+    searchMemories,
+    listMemories,
+    updateMemory,
+    deleteMemory,
+    promoteMemory,
+    decayMemory,
+    topForUsers,
+    guildTop: (limit) => stmt.guildTop.all(limit),
+    channelTop: (channelId, limit) => stmt.channelTop.all(channelId, limit),
+    upsertUser: (u) => stmt.upsertUser.run({ ...u, now: nowIso() }),
+    touchChannelHuman: (channelId) => stmt.touchHuman.run({ id: channelId, now: nowIso() }),
+    touchChannelBot: (channelId) => stmt.touchBot.run({ id: channelId, now: nowIso() }),
+    getUser: (userId) => stmt.getUser.get(userId),
+    getChannelState: (channelId) => stmt.getChannelState.get(channelId),
+    recordLlmCall: (call) => stmt.recordLlmCall.run({ at: nowIso(), ...call }),
+    startDream: () => Number(stmt.startDream.run({ now: nowIso() }).lastInsertRowid),
+    finishDream: (id, stats) =>
+      stmt.finishDream.run({ id, now: nowIso(), stats: JSON.stringify(stats ?? {}) }),
+    lastDream: () => stmt.lastDream.get(),
+    listUpdatedSince: (iso) => stmt.listUpdatedSince.all(iso),
+    transaction: (fn) => db.transaction(fn),
+  };
+}

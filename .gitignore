@@ -1,7 +1,5 @@
 node_modules/
-
-config.json
-db.json
-descdb.json
-prompts/memory.txt
-readable.log
+data/
+.env
+config.private.json
+*.log
