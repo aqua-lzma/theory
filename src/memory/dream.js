@@ -59,7 +59,6 @@ export async function runDream({ config, log, llm, store }) {
       model: config.model.dreamModel || config.model.id,
       temperature: 0.2,
       maxTokens: 3000,
-      extra: { reasoning: { enabled: false } },
       messages: [
         { role: 'system', content: DREAM_SYSTEM },
         { role: 'user', content: buildDreamPrompt({ memories: memLines, worldLines, sinceIso: new Date(sinceMs).toISOString() }) },

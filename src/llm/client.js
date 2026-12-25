@@ -24,12 +24,19 @@ export function createLlm({ config, store, log }) {
     extra = {},
   }) {
     const t0 = Date.now();
+    // Reasoning is OFF by default (casual chat needs none and thinking models burn
+    // completion tokens on it). config.model.reasoning ('low'|'medium'|'high') or a
+    // per-call extra override can turn it back on.
+    const effort = config.model.reasoning;
+    const reasoning =
+      extra.reasoning ?? (effort && effort !== 'none' ? { effort } : { enabled: false });
     const res = await client.chat.completions.create({
       model: model || config.model.id,
       messages,
       temperature: temperature ?? config.model.temperature ?? 0.9,
       max_tokens: maxTokens ?? config.model.maxTokens ?? 800,
       ...(tools?.length ? { tools: tools.map(toOpenAiTool) } : {}),
+      reasoning,
       ...extra,
       usage: { include: true },
     });

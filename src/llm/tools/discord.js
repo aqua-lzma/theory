@@ -193,7 +193,6 @@ export function createDiscordTools(ctx) {
           model: config.model.visionModel || config.model.id,
           temperature: 0.3,
           maxTokens: 600,
-          extra: { reasoning: { enabled: false } },
           messages: [
             {
               role: 'user',

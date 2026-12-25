@@ -10,7 +10,8 @@
     "visionModel": "qwen/qwen3.8-27b",
     "temperature": 0.9,
     "maxTokens": 800,
-    "dreamModel": "qwen/qwen3.8-27b"
+    "dreamModel": "qwen/qwen3.8-27b",
+    "reasoning": "none"
   },
   "channels": {
     "allowed": [],

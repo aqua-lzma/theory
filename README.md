@@ -97,7 +97,8 @@ the dreamer keeps them fresh (and describes new emojis with vision).
 |---|---|---|
 | `model.id` | OpenRouter model slug for chat | `qwen/qwen3.8-27b` |
 | `model.dreamModel` | model for nightly consolidation dreams | falls back to `model.id` |
-| `model.visionModel` | model for `look_at_image` and emoji vision | `qwen/qwen3.8-vl-27b` |
+| `model.visionModel` | model for `look_at_image` and emoji vision | `qwen/qwen3.8-27b` |
+| `model.reasoning` | reasoning effort: `none` (default) / `low` / `medium` / `high` | `none` |
 | `model.temperature` / `model.maxTokens` | sampling + reply length cap | `0.9` / `800` |
 | `window.messageLimit` / `window.maxMessageChars` | transcript size | `80` / `300` |
 | `memory.budgetChars` | total memory block budget (~4 chars/token) | `10000` |

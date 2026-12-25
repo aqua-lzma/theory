@@ -119,7 +119,6 @@ export async function diffWorld({ config, store, llm, log, rest }) {
           model: config.model.visionModel || config.model.id,
           temperature: 0.3,
           maxTokens: 300,
-          extra: { reasoning: { enabled: false } },
           messages: [
             {
               role: 'user',

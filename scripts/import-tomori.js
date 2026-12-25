@@ -195,7 +195,6 @@ async function classify(mem, hintName) {
     purpose: 'import',
     temperature: 0.2,
     maxTokens: 2000,
-    extra: { reasoning: { enabled: false } },
     messages: [
       { role: 'system', content: CLASSIFIER_SYSTEM },
       { role: 'user', content: parts.join('\n') },
