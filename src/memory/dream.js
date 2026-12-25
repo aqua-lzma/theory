@@ -8,14 +8,14 @@
 import { REST } from 'discord.js';
 import { diffWorld } from './reference.js';
 
-const DREAM_SYSTEM = `You are the memory subsystem of a Discord bot. You will be given the memory entries that changed since the last dream (with ids). Your job: keep the memory store small, accurate and useful.
+const DREAM_SYSTEM = `You are the memory subsystem of a Discord bot. You will be given the memory entries that changed since the last dream (with ids). Your job: keep the memory store small, accurate and useful. The store is for DURABLE lore — ongoing traits, grudges, bits, relationships, server facts. It is not a chat diary.
 
 Respond with ONLY a JSON object of this shape:
 {"ops":[{"type":"..."}]}
 
 Allowed ops:
 - {"type":"merge","ids":[1,2],"content":"..."} — several memories say the same thing; replace them with one better memory (the first id survives).
-- {"type":"delete","ids":[3]} — wrong, outdated, or trivia not worth remembering.
+- {"type":"delete","ids":[3]} — wrong, outdated, trivia, or ONE-OFF CONVERSATION RECAPS: day digests and single-moment chatter with no lasting relevance get deleted. When in doubt between keeping and deleting a one-off, delete it.
 - {"type":"decay","ids":[4]} — still true but not important right now; it will fade over time.
 - {"type":"promote","ids":[5]} — a recurring, important fact about a person or the server; moves to long-term guild memory.
 
@@ -23,7 +23,7 @@ Rules:
 - Never invent facts that are not supported by the memories given.
 - Prefer fewer, well-written memories over many small ones.
 - Write memories as short third-person notes: "likes cheap instant ramen", "organizes the monthly game night".
-- Do not rewrite memories that are already fine — doing nothing is a valid choice.`;
+- Do not rewrite memories that are already fine — but be ruthless about one-off recaps.`;
 
 export async function runDream({ config, log, llm, store }) {
   const last = store.lastDream();

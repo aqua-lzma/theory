@@ -150,6 +150,21 @@ test('identity links: linkUsers retags retroactively and expandUserIds matches t
   assert.deepEqual(store.getMemory(mainRow.id).users.sort(), [MAIN, ALT]);
 });
 
+test('tag rows carry id, username and nickname from the directory; renames sweep', () => {
+  const store = freshStore();
+  store.upsertUser({ user_id: '420000000000000000', username: 'dirtphobic', display_name: 'Katy', avatar_url: null });
+  const id = store.writeMemory({ scope: 'guild', content: 'katy fact', user_ids: ['420000000000000000'] });
+  const row = store.getMemory(id);
+  assert.deepEqual(row.users, ['420000000000000000']);
+  assert.deepEqual(row.user_tags, [{ id: '420000000000000000', username: 'dirtphobic', nickname: 'Katy' }]);
+
+  // rename sweep: mechanical username/nickname refresh on every tagged memory
+  store.syncMemberTags([{ id: '420000000000000000', username: 'dirtphobic', display_name: 'Katy2', bot: false }]);
+  const after = store.getMemory(id);
+  assert.equal(after.user_tags[0].nickname, 'Katy2');
+  assert.equal(after.user_tags[0].username, 'dirtphobic');
+});
+
 test('search and list results carry user tags', () => {
   const store = freshStore();
   store.writeMemory({ scope: 'guild', content: 'plays bass at dawn', user_ids: ['420000000000000000'] });

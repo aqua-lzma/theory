@@ -26,8 +26,15 @@ export function makeStore(db) {
       SELECT * FROM memories WHERE scope = 'user' AND user_id = ?
       ORDER BY pinned DESC, strength DESC, updated_at DESC LIMIT ?
     `),
-    insertTag: db.prepare('INSERT OR IGNORE INTO memory_users (memory_id, user_id) VALUES (?, ?)'),
+    insertTag: db.prepare(`
+      INSERT INTO memory_users (memory_id, user_id, username, nickname)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(memory_id, user_id) DO UPDATE SET
+        username = COALESCE(excluded.username, username),
+        nickname = COALESCE(excluded.nickname, nickname)
+    `),
     clearTags: db.prepare('DELETE FROM memory_users WHERE memory_id = ?'),
+    renameTagSweep: db.prepare('UPDATE memory_users SET username = @username, nickname = @nickname WHERE user_id = @id'),
     linkAlias: db.prepare('INSERT OR IGNORE INTO user_aliases (user_id, alias_id) VALUES (?, ?)'),
     aliasesOf: db.prepare('SELECT alias_id FROM user_aliases WHERE user_id = ?'),
     mainIdsOf: db.prepare('SELECT user_id FROM user_aliases WHERE alias_id = ?'),
@@ -75,6 +82,7 @@ export function makeStore(db) {
     if (!content) throw new Error('memory content is empty');
     if (content.length > 2000) content = content.slice(0, 2000);
     // Multi-user tags: tagged memories only surface when one of these users is present.
+    // Each tag row carries id + username + nickname from the member directory.
     const tags = [...new Set((Array.isArray(user_ids) ? user_ids : []).map(String).filter((u) => /^\d{15,21}$/.test(u)))];
     return db.transaction(() => {
       const info = stmt.insertMemory.run({
@@ -88,25 +96,32 @@ export function makeStore(db) {
         now: nowIso(),
       });
       const mid = Number(info.lastInsertRowid);
-      for (const uid of tags) stmt.insertTag.run(mid, uid);
+      for (const uid of tags) {
+        const u = stmt.getUser.get(uid);
+        stmt.insertTag.run(mid, uid, u?.username ?? null, u?.display_name ?? null);
+      }
       return mid;
     })();
   }
 
-  // Attaches `users: [user_id, ...]` to each row from the memory_users join table.
+  // Attaches `users` (ids) and `user_tags` ({id, username, nickname}) to each row.
   function attachTags(rows) {
     if (!rows.length) return rows;
     const ids = rows.map((r) => r.id);
     const ph = ids.map(() => '?').join(',');
     const pairs = db
-      .prepare(`SELECT memory_id, user_id FROM memory_users WHERE memory_id IN (${ph})`)
+      .prepare(`SELECT memory_id, user_id, username, nickname FROM memory_users WHERE memory_id IN (${ph})`)
       .all(...ids);
     const byMemory = new Map();
     for (const p of pairs) {
       if (!byMemory.has(p.memory_id)) byMemory.set(p.memory_id, []);
-      byMemory.get(p.memory_id).push(p.user_id);
+      byMemory.get(p.memory_id).push(p);
     }
-    for (const r of rows) r.users = byMemory.get(r.id) || [];
+    for (const r of rows) {
+      const tags = byMemory.get(r.id) || [];
+      r.users = tags.map((t) => t.user_id);
+      r.user_tags = tags.map((t) => ({ id: t.user_id, username: t.username, nickname: t.nickname }));
+    }
     return rows;
   }
 
@@ -134,10 +149,10 @@ export function makeStore(db) {
         stmt.linkAlias.run(main, alias);
         stmt.linkAlias.run(alias, main);
         db.prepare(
-          'INSERT OR IGNORE INTO memory_users (memory_id, user_id) SELECT memory_id, ? FROM memory_users WHERE user_id = ?'
+          'INSERT OR IGNORE INTO memory_users (memory_id, user_id, username, nickname) SELECT memory_id, ?, username, nickname FROM memory_users WHERE user_id = ?'
         ).run(alias, main);
         db.prepare(
-          'INSERT OR IGNORE INTO memory_users (memory_id, user_id) SELECT memory_id, ? FROM memory_users WHERE user_id = ?'
+          'INSERT OR IGNORE INTO memory_users (memory_id, user_id, username, nickname) SELECT memory_id, ?, username, nickname FROM memory_users WHERE user_id = ?'
         ).run(main, alias);
       }
     })();
@@ -166,13 +181,38 @@ export function makeStore(db) {
   }
 
   // Dream merge: union the tags of absorbed memories into the survivor BEFORE
+  // Replaces the tag set of one memory, filling names from the member directory.
   function setMemoryUsers(id, userIds = []) {
     const tags = [...new Set((Array.isArray(userIds) ? userIds : []).map(String).filter((u) => /^\d{15,21}$/.test(u)))];
     db.transaction(() => {
       stmt.clearTags.run(id);
-      for (const uid of tags) stmt.insertTag.run(id, uid);
+      for (const uid of tags) {
+        const u = stmt.getUser.get(uid);
+        stmt.insertTag.run(id, uid, u?.username ?? null, u?.display_name ?? null);
+      }
     })();
     return getMemory(id);
+  }
+
+  // Mechanical rename sweep: refresh username/nickname on every tag row of the
+  // given members (and upsert the directory). Called by the dream's member sync.
+  function syncMemberTags(members) {
+    let synced = 0;
+    db.transaction(() => {
+      for (const m of members) {
+        if (m.bot) continue;
+        stmt.upsertUser.run({
+          user_id: m.id,
+          username: m.username,
+          display_name: m.display_name,
+          avatar_url: null,
+          now: nowIso(),
+        });
+        stmt.renameTagSweep.run({ id: m.id, username: m.username, nickname: m.display_name });
+        synced++;
+      }
+    })();
+    return synced;
   }
 
   // Dream merge: union the tags of absorbed memories into the survivor BEFORE
@@ -182,9 +222,9 @@ export function makeStore(db) {
     if (!src.length) return;
     const ph = src.map(() => '?').join(',');
     const rows = db
-      .prepare(`SELECT DISTINCT user_id FROM memory_users WHERE memory_id IN (${ph})`)
+      .prepare(`SELECT DISTINCT user_id, username, nickname FROM memory_users WHERE memory_id IN (${ph})`)
       .all(...src);
-    for (const r of rows) stmt.insertTag.run(targetId, r.user_id);
+    for (const r of rows) stmt.insertTag.run(targetId, r.user_id, r.username, r.nickname);
   }
 
   function searchMemories({ query, scope, user_id, channel_id, limit = 10 } = {}) {
@@ -304,6 +344,7 @@ export function makeStore(db) {
     getMemory,
     setMemoryUsers,
     setMemoryScope,
+    syncMemberTags,
     mergeMemoryUsers,
     linkUsers,
     expandUserIds,

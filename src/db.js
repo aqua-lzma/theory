@@ -79,6 +79,15 @@ const MIGRATIONS = [
   );
   CREATE INDEX idx_user_aliases_alias ON user_aliases (alias_id);
   `,
+  // 004 — tags carry id + username + nickname directly (denormalized from the
+  // member directory; the dream's sync sweep updates them on renames).
+  `
+  ALTER TABLE memory_users ADD COLUMN username TEXT;
+  ALTER TABLE memory_users ADD COLUMN nickname TEXT;
+  UPDATE memory_users SET
+    username = (SELECT u.username FROM users u WHERE u.user_id = memory_users.user_id),
+    nickname = (SELECT u.display_name FROM users u WHERE u.user_id = memory_users.user_id);
+  `,
 ];
 
 export function openDb(dbPath) {

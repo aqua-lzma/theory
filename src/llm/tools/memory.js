@@ -11,6 +11,7 @@ export function createMemoryTools(ctx) {
     user_id: r.user_id,
     channel_id: r.channel_id,
     users: r.users || [],
+    user_tags: r.user_tags || [],
     strength: r.strength,
     pinned: !!r.pinned,
   });

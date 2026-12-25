@@ -46,6 +46,32 @@ export async function diffWorld({ config, store, llm, log, rest }) {
   const lines = [];
   const guildId = config.guildId;
 
+  // --- member directory sync: keeps tag names current through renames/joins/leaves.
+  // Purely mechanical (SQL sweep) — the librarian model never sees member lists. ---
+  try {
+    const members = [];
+    let after = null;
+    for (;;) {
+      const qs = new URLSearchParams({ limit: '1000' });
+      if (after) qs.set('after', after);
+      const page = await rest.get(`${Routes.guildMembers(guildId)}?${qs}`);
+      members.push(...page);
+      if (page.length < 1000) break;
+      after = page[page.length - 1].user.id;
+    }
+    const synced = store.syncMemberTags(
+      members.map((m) => ({
+        id: m.user.id,
+        username: m.user.username,
+        display_name: m.nick || m.user.global_name || m.user.username,
+        bot: m.user.bot,
+      }))
+    );
+    log.info({ synced }, 'dream: member directory + tag names synced');
+  } catch (err) {
+    log.warn({ err: err.message }, 'dream: member sync failed');
+  }
+
   // --- channels ---
   try {
     const channels = (await rest.get(Routes.guildChannels(guildId))).filter((c) => c.type === 0);
