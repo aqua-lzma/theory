@@ -194,7 +194,8 @@ async function classify(mem, hintName) {
   const res = await llm.chat({
     purpose: 'import',
     temperature: 0.2,
-    maxTokens: 500,
+    maxTokens: 2000,
+    extra: { reasoning: { enabled: false } },
     messages: [
       { role: 'system', content: CLASSIFIER_SYSTEM },
       { role: 'user', content: parts.join('\n') },
@@ -202,7 +203,16 @@ async function classify(mem, hintName) {
   });
   const raw = res.choices?.[0]?.message?.content || '';
   const parsed = parseJson(raw);
-  if (!parsed) log.warn({ raw: stripThinking(raw).slice(0, 200) }, 'unparseable classifier output');
+  if (!parsed) {
+    log.warn(
+      {
+        raw: stripThinking(raw).slice(0, 200),
+        finish: res.choices?.[0]?.finish_reason,
+        completion: res.usage?.completion_tokens,
+      },
+      'unparseable classifier output'
+    );
+  }
   return parsed;
 }
 

@@ -21,6 +21,7 @@ export function createLlm({ config, store, log }) {
     tools,
     temperature,
     maxTokens,
+    extra = {},
   }) {
     const t0 = Date.now();
     const res = await client.chat.completions.create({
@@ -29,6 +30,7 @@ export function createLlm({ config, store, log }) {
       temperature: temperature ?? config.model.temperature ?? 0.9,
       max_tokens: maxTokens ?? config.model.maxTokens ?? 800,
       ...(tools?.length ? { tools: tools.map(toOpenAiTool) } : {}),
+      ...extra,
       usage: { include: true },
     });
     const usage = res.usage || {};
