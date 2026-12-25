@@ -72,7 +72,7 @@ export function attachCommandHandler({ client, config, log, store }) {
         'flush-channel executed'
       );
       await interaction.reply({
-        content: `cleared ${cleared.memories} channel memories and reset channel state for #${target.name}.`,
+        content: `cleared ${cleared.memories} channel memories and cut the context window for #${target.name} — everything older is invisible now.`,
         ephemeral: true,
       });
     } catch (err) {

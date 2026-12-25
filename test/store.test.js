@@ -165,7 +165,7 @@ test('tag rows carry id, username and nickname from the directory; renames sweep
   assert.equal(after.user_tags[0].username, 'dirtphobic');
 });
 
-test('/flush-channel backing: clearChannelData wipes channel memories + state', () => {
+test('/flush-channel backing: clearChannelData wipes channel memories, stamps the context cut', () => {
   const store = freshStore();
   store.writeMemory({ scope: 'channel', channel_id: '55', content: 'storyline bit' });
   store.writeMemory({ scope: 'channel', channel_id: '55', content: 'another bit' });
@@ -176,7 +176,9 @@ test('/flush-channel backing: clearChannelData wipes channel memories + state', 
   const cleared = store.clearChannelData('55');
   assert.equal(cleared.memories, 2);
   assert.equal(store.channelTop('55', 10).length, 0);
-  assert.equal(store.getChannelState('55'), undefined);
+  const state = store.getChannelState('55');
+  assert.ok(state.context_cleared_at, 'flush stamp must be set');
+  assert.equal(state.last_human_message_at, null, 'activity markers reset');
   assert.equal(store.guildTop(10).length, 1, 'guild memories untouched');
 });
 

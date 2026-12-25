@@ -61,9 +61,12 @@ export function formatTranscript(orderedMessages, { maxChars = 300, selfId = nul
   return lines.join('\n');
 }
 
-export async function buildTranscript({ channel, limit, maxChars, selfId, selfName }) {
+export async function buildTranscript({ channel, limit, maxChars, selfId, selfName, afterMs = 0 }) {
   const fetched = await channel.messages.fetch({ limit });
-  const ordered = [...fetched.values()].sort((a, b) => a.createdTimestamp - b.createdTimestamp);
+  // A /flush-channel stamp cuts the context window: everything older is invisible.
+  const ordered = [...fetched.values()]
+    .filter((m) => m.createdTimestamp > afterMs)
+    .sort((a, b) => a.createdTimestamp - b.createdTimestamp);
   const mentionNames = new Map(selfId ? [[selfId, selfName || 'you']] : []);
   const text = formatTranscript(ordered, { maxChars, selfId, mentionNames });
   const authorIds = [...new Set(ordered.filter((m) => !m.author.bot).map((m) => m.author.id))];

@@ -53,7 +53,8 @@ const MIGRATIONS = [
   CREATE TABLE channel_state (
     channel_id TEXT PRIMARY KEY,
     last_bot_message_at TEXT,
-    last_human_message_at TEXT
+    last_human_message_at TEXT,
+    context_cleared_at TEXT
   );
 
   CREATE TABLE llm_calls (

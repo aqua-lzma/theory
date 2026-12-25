@@ -45,6 +45,8 @@ export function createPipeline({ config, log, llm, store, client }) {
       maxChars: config.window.maxMessageChars,
       selfId: client.user?.id,
       selfName: config.persona.name,
+      // /flush-channel stamp: messages older than it are outside the context window
+      afterMs: Date.parse(store.getChannelState(channel.id)?.context_cleared_at ?? '') || 0,
     });
 
     const memoryBlock = assembleMemoryBlock({

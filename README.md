@@ -115,9 +115,8 @@ the dreamer keeps them fresh (and describes new emojis with vision).
 ## Slash commands
 
 `/flush-channel` (manage-server or application owner): empties theory's channel-scoped memories for
-a channel and resets its channel state — the equivalent of wiping its short-term
-memory of that channel. All slash commands left by a predecessor bot on the same
-application are wiped and replaced on boot.
+a channel and stamps a context cut — every message older than the flush becomes invisible to the bot.
+The command registry is wiped and replaced on boot, so only current-version commands exist.
 
 ## Data
 

@@ -209,13 +209,20 @@ export function makeStore(db) {
     return synced;
   }
 
-  // /flush-channel: delete all channel-scoped memories for a channel and reset
-  // its channel state (cooldowns / last-activity markers).
+  // /flush-channel: delete all channel-scoped memories for a channel, reset its
+  // state, and stamp the flush moment — the transcript builder ignores everything
+  // older, so the bot's context window effectively starts at the flush point.
   function clearChannelData(channelId) {
     const memories = db
       .prepare("DELETE FROM memories WHERE scope = 'channel' AND channel_id = ?")
       .run(channelId).changes;
-    db.prepare('DELETE FROM channel_state WHERE channel_id = ?').run(channelId);
+    db.prepare(`
+      INSERT INTO channel_state (channel_id, context_cleared_at) VALUES (?, ?)
+      ON CONFLICT(channel_id) DO UPDATE SET
+        context_cleared_at = excluded.context_cleared_at,
+        last_bot_message_at = NULL,
+        last_human_message_at = NULL
+    `).run(channelId, nowIso());
     return { memories };
   }
 
