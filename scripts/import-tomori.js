@@ -6,6 +6,7 @@
 //   roster (REST with the bot token) and stored as memory tags, so tagged memories
 //   only surface in context when those users are present
 // Usage (on the deploy host): node scripts/import-tomori.js [--dry] [--limit N]
+import 'dotenv/config';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { REST, Routes } from 'discord.js';
