@@ -23,6 +23,21 @@ export function createPipeline({ config, log, llm, store, client }) {
         : `proactive roll (chance ${config.proactive.chance} every ${config.proactive.intervalMinutes}m) in #${channel.name}`;
     log.info({ gen, trigger, via, channel: channel.id }, `gen ${gen} | trigger: ${triggerNote}`);
 
+    // Typing starts the moment the loop is triggered and pulses every ~7.5s
+    // (Discord's indicator expires after ~10s) until the reply is sent.
+    const typing =
+      config.send.typing && !config.dryRun && channel.isTextBased()
+        ? setInterval(() => channel.sendTyping().catch(() => {}), 7500)
+        : null;
+    if (typing) channel.sendTyping().catch(() => {});
+
+    try {
+      return await runGeneration();
+    } finally {
+      if (typing) clearInterval(typing);
+    }
+
+    async function runGeneration() {
     const { text: transcript, ordered, authorIds, authorNames } = await buildTranscript({
       channel,
       limit: config.window.messageLimit,
@@ -90,5 +105,6 @@ export function createPipeline({ config, log, llm, store, client }) {
     });
     if (sent) store.touchChannelBot(channel.id);
     log.info({ gen, chars: reply.length }, `gen ${gen} | complete (${trace.length} loop steps)`);
+    }
   };
 }

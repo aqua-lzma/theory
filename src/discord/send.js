@@ -55,7 +55,6 @@ export async function sendPersonaMessage({ channel, text, triggerMessage, config
     return null;
   }
 
-  if (config.send.typing) channel.sendTyping().catch(() => {});
   const delay =
     config.send.minDelayMs + Math.random() * Math.max(config.send.maxDelayMs - config.send.minDelayMs, 0);
   await new Promise((resolve) => setTimeout(resolve, delay));
