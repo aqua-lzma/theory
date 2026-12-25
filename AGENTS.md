@@ -87,6 +87,15 @@ consolidation; parse/apply ops are pure). Boot: `src/index.js`.
   not the account. Dream merges must union tags before deleting absorbed rows.
 - **Reference memories** (`[ref:channels]`, `[ref:emojis]`, pinned) are the
   dreamer's world snapshot — the dream rewrites them in place after diffing.
+- **No legacy preservation.** This is a young, single-operator project: when a change
+  makes an old config shape, schema, or file location obsolete, delete the old one
+  outright — no fallbacks, no compat branches, nothing "kept for existing users." The
+  DB schema lives as a single clean base migration in `db.js`; data-fix or migration
+  scripts never go into git — if the schema changes, edit the base schema and rebuild
+  the store on the server using the scripts in `scripts/` (the import and audit passes
+  reproduce the entire corpus from the tomoridb dumps). Prompt text lives only in
+  `prompts/*.md` (`system-prompt.md` committed; `character.md` and `anchoring.md`
+  gitignored) — nothing prompt-shaped belongs in config files.
 - **DRY_RUN**: `sendPersonaMessage` logs instead of sending; keep it the single
   choke point for outgoing text.
 
@@ -110,8 +119,9 @@ policy for non-mention triggers).
 `prompts/character.md` and `prompts/anchoring.md` (identity + standing notes —
 gitignored), and `config.private.json` for the name.
 
-**Schema change**: append to `MIGRATIONS` in `db.js`, adjust `store.js`, add/extend
-a store test. `PRAGMA user_version` makes it idempotent.
+**Schema change**: edit the base migration in `db.js` directly. On the server, rebuild
+the store (`node scripts/import-tomori.js` → `apply-audit` → `apply-strict`, then the
+tag mappings) or hand-ALTER — whichever is faster.
 
 **Debug spend**: `sqlite3 data/bot.sqlite "SELECT purpose, COUNT(*), SUM(cost) FROM llm_calls GROUP BY purpose"`.
 

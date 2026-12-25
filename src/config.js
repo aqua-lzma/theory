@@ -69,9 +69,11 @@ export function loadConfig(env = process.env) {
   config.send = { maxChunks: 3, minDelayMs: 2000, maxDelayMs: 6000, typing: true, ...config.send };
   config.channels = { allowed: [], watched: [], ...config.channels };
 
-  // Prompt blocks from prompts/*.md override anything merged from config files.
+  // Prompt blocks come ONLY from prompts/*.md (AGENTS.md: no legacy fallbacks —
+  // the files are the single home of prompt text). The name comes from the private
+  // overlay; character + anchoring only exist on the server / operator machine.
   config.persona = {
-    ...config.persona,
+    name: config.persona?.name,
     systemPrompt: readPrompt('system-prompt.md'),
     character: readPrompt('character.md'),
     anchoring: readPrompt('anchoring.md'),

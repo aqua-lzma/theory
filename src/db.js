@@ -1,11 +1,12 @@
-// SQLite bootstrap. All timestamps are ISO-8601 UTC strings written from JS
-// (never datetime('now')) so Date.parse works on everything we read back.
+// SQLite bootstrap. Single clean schema (per AGENTS.md: no legacy migrations in
+// git — schema changes edit this file; on the server, rebuild the store from the
+// import/audit scripts or hand-ALTER). All timestamps are ISO UTC strings written
+// from JS (never datetime('now')) so Date.parse works on everything read back.
 import Database from 'better-sqlite3';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 
 const MIGRATIONS = [
-  // 001 — initial schema
   `
   CREATE TABLE memories (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -23,6 +24,22 @@ const MIGRATIONS = [
   );
   CREATE INDEX idx_memories_scope_user ON memories (scope, user_id);
   CREATE INDEX idx_memories_scope_channel ON memories (scope, channel_id);
+
+  CREATE TABLE memory_users (
+    memory_id INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    username TEXT,
+    nickname TEXT,
+    PRIMARY KEY (memory_id, user_id)
+  );
+  CREATE INDEX idx_memory_users_user ON memory_users (user_id);
+
+  CREATE TABLE user_aliases (
+    user_id TEXT NOT NULL,
+    alias_id TEXT NOT NULL,
+    PRIMARY KEY (user_id, alias_id)
+  );
+  CREATE INDEX idx_user_aliases_alias ON user_aliases (alias_id);
 
   CREATE TABLE users (
     user_id TEXT PRIMARY KEY,
@@ -58,35 +75,6 @@ const MIGRATIONS = [
     finished_at TEXT,
     stats_json TEXT
   );
-  `,
-  // 002 — multi-user memory tags: a memory can reference several users; tagged
-  // memories only surface in context when one of those users is in the window.
-  `
-  CREATE TABLE memory_users (
-    memory_id INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
-    user_id TEXT NOT NULL,
-    PRIMARY KEY (memory_id, user_id)
-  );
-  CREATE INDEX idx_memory_users_user ON memory_users (user_id);
-  `,
-  // 003 — identity links: alts/renames, stored symmetrically. Presence checks and
-  // tag writes expand through these so memories follow the person, not the account.
-  `
-  CREATE TABLE user_aliases (
-    user_id TEXT NOT NULL,
-    alias_id TEXT NOT NULL,
-    PRIMARY KEY (user_id, alias_id)
-  );
-  CREATE INDEX idx_user_aliases_alias ON user_aliases (alias_id);
-  `,
-  // 004 — tags carry id + username + nickname directly (denormalized from the
-  // member directory; the dream's sync sweep updates them on renames).
-  `
-  ALTER TABLE memory_users ADD COLUMN username TEXT;
-  ALTER TABLE memory_users ADD COLUMN nickname TEXT;
-  UPDATE memory_users SET
-    username = (SELECT u.username FROM users u WHERE u.user_id = memory_users.user_id),
-    nickname = (SELECT u.display_name FROM users u WHERE u.user_id = memory_users.user_id);
   `,
 ];
 

@@ -1,7 +1,8 @@
 // Builds the system + user messages for a generation.
-// Static content lives in config.private.json: persona.systemPrompt (the behavioral
-// prompt) and persona.character (the character sheet, injected as its own section).
-// This module only injects runtime facts: orientation, memory block, confidentiality.
+// Static content lives in prompts/*.md: system-prompt.md (the behavioral prompt,
+// committed), character.md (the character sheet) and anchoring.md (end-of-prompt
+// standing notes). This module only injects runtime facts: orientation, memory
+// block, confidentiality.
 export function buildSystemPrompt({ config, guild, channel, memoryBlock }) {
   const now = new Date();
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';

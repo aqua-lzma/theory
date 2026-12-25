@@ -20,28 +20,29 @@ message). A nightly **dream** job consolidates the memory store (merge / prune /
 decay / promote) and diffs world state — new/deleted channels become lore, new
 emojis get vision descriptions — never reading raw messages.
 
-## Private configuration (`config.private.json`)
+## Private configuration
 
-The behavioral system prompt is canonical in the repo (`config.json` →
-`persona.systemPrompt`) and is publishable. What must never be committed lives in
-`config.private.json` (gitignored — never push it): the character sheet, end-of-prompt
-anchoring, the persona name, and server ids. `src/config.js` deep-merges it over the
-repo defaults.
+What must never be committed lives in two places:
+
+**`config.private.json`** (gitignored) — persona name and server ids; `src/config.js`
+deep-merges it over the repo defaults:
 
 ```json
 {
-  "persona": {
-    "name": "…",
-    "character": "…the character sheet, injected as its own 'Who you are' section…",
-    "anchoring": "…standing notes, injected at the very end of the prompt…"
-  },
+  "persona": { "name": "…" },
   "guildId": "…",
   "channels": { "allowed": [], "watched": [] }
 }
 ```
 
-- `persona.systemPrompt` (rules/etiquette) and `persona.character` (identity) are
-  deliberately separate sections; `persona.anchoring` is the final reinforcement block.
+**`prompts/`** — the three prompt blocks as plain Markdown for easy editing:
+
+| file | committed? | injected as |
+|---|---|---|
+| `prompts/system-prompt.md` | yes (publishable policy) | the behavioral prompt, top of every system message |
+| `prompts/character.md` | **no** — persona | the "Who you are" character sheet |
+| `prompts/anchoring.md` | **no** — persona | standing notes, very end of the system message |
+
 - `guildId` is optional (boot-time sanity check only).
 - `channels.allowed` — channels where mentions trigger a reply; **empty = all
   channels**. `watched` defaults to `allowed`.
