@@ -111,6 +111,13 @@ the dreamer keeps them fresh (and describes new emojis with vision).
 | `send.maxChunks` / `minDelayMs` / `maxDelayMs` / `typing` | delivery style | `3` / `2000` / `6000` / `true` |
 | `dryRun` | log instead of send (also `DRY_RUN=1` env) | `false` |
 
+## Slash commands
+
+`/flush-channel` (administrator-only): empties theory's channel-scoped memories for
+a channel and resets its channel state — the equivalent of wiping its short-term
+memory of that channel. All slash commands left by a predecessor bot on the same
+application are wiped and replaced on boot.
+
 ## Data
 
 SQLite at `data/bot.sqlite` (override with `DB_PATH`), WAL mode, migrated via

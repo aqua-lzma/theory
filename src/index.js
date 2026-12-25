@@ -11,6 +11,7 @@ import { createPipeline } from './pipeline.js';
 import { createQueue } from './queue.js';
 import { createClient } from './discord/client.js';
 import { attachListeners } from './discord/listen.js';
+import { registerCommands, attachCommandHandler } from './discord/commands.js';
 import { startProactive } from './triggers/proactive.js';
 import { startDreamer } from './triggers/dream.js';
 
@@ -43,6 +44,11 @@ async function main() {
     }
     throw err;
   }
+
+  // Slash commands: clears any commands registered by the predecessor bot on this
+  // application, installs /flush-channel, and handles interactions.
+  await registerCommands({ client, config, log });
+  attachCommandHandler({ client, config, log, store });
 
   const pipeline = createPipeline({ config, log, llm, store, client });
   const enqueue = createQueue({ run: pipeline, log });

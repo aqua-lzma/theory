@@ -215,6 +215,16 @@ export function makeStore(db) {
     return synced;
   }
 
+  // /flush-channel: delete all channel-scoped memories for a channel and reset
+  // its channel state (cooldowns / last-activity markers).
+  function clearChannelData(channelId) {
+    const memories = db
+      .prepare("DELETE FROM memories WHERE scope = 'channel' AND channel_id = ?")
+      .run(channelId).changes;
+    db.prepare('DELETE FROM channel_state WHERE channel_id = ?').run(channelId);
+    return { memories };
+  }
+
   // Dream merge: union the tags of absorbed memories into the survivor BEFORE
   // the sources are deleted (the FK cascade would otherwise wipe them).
   function mergeMemoryUsers(targetId, sourceIds) {
@@ -345,6 +355,7 @@ export function makeStore(db) {
     setMemoryUsers,
     setMemoryScope,
     syncMemberTags,
+    clearChannelData,
     mergeMemoryUsers,
     linkUsers,
     expandUserIds,

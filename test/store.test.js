@@ -165,6 +165,21 @@ test('tag rows carry id, username and nickname from the directory; renames sweep
   assert.equal(after.user_tags[0].username, 'dirtphobic');
 });
 
+test('/flush-channel backing: clearChannelData wipes channel memories + state', () => {
+  const store = freshStore();
+  store.writeMemory({ scope: 'channel', channel_id: '55', content: 'storyline bit' });
+  store.writeMemory({ scope: 'channel', channel_id: '55', content: 'another bit' });
+  store.writeMemory({ scope: 'guild', content: 'untouched lore' });
+  store.touchChannelHuman('55');
+  store.touchChannelBot('55');
+
+  const cleared = store.clearChannelData('55');
+  assert.equal(cleared.memories, 2);
+  assert.equal(store.channelTop('55', 10).length, 0);
+  assert.equal(store.getChannelState('55'), undefined);
+  assert.equal(store.guildTop(10).length, 1, 'guild memories untouched');
+});
+
 test('search and list results carry user tags', () => {
   const store = freshStore();
   store.writeMemory({ scope: 'guild', content: 'plays bass at dawn', user_ids: ['420000000000000000'] });
