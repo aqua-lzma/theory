@@ -1,0 +1,129 @@
+// Reference memories + world diffing for the dreamer.
+//
+// The seed writes two pinned 'reference' memories: the channel list and the emoji
+// list. Each dream pass fetches current reality via REST and diffs it against
+// those rows — new/deleted channels become memories (dead channels' memories
+// decay), new emojis get a vision description written as their own memory, and
+// the reference rows are rewritten to match reality.
+import { Routes } from 'discord.js';
+
+export function chunkRef(marker, items, size = 1800) {
+  const chunks = [];
+  let cur = [];
+  let len = 0;
+  for (const item of items) {
+    if (len + item.length + 1 > size && cur.length) {
+      chunks.push(cur);
+      cur = [];
+      len = 0;
+    }
+    cur.push(item);
+    len += item.length + 1;
+  }
+  if (cur.length || !chunks.length) chunks.push(cur);
+  return chunks.map((items2, i) => ({ content: `${marker} part ${i + 1}/${chunks.length}\n${items2.join(' ')}` }));
+}
+
+export function writeReference(store, marker, items) {
+  for (const row of store.listMemories({ scope: 'guild', limit: 100 })) {
+    if (row.kind === 'reference' && row.content.startsWith(marker)) store.deleteMemory(row.id);
+  }
+  let written = 0;
+  for (const { content } of chunkRef(marker, items)) {
+    store.writeMemory({ scope: 'guild', content, kind: 'reference', source: 'dream', pinned: true });
+    written++;
+  }
+  return written;
+}
+
+function refRows(store, marker) {
+  return store
+    .listMemories({ scope: 'guild', limit: 100 })
+    .filter((m) => m.kind === 'reference' && m.content.startsWith(marker));
+}
+
+export async function diffWorld({ config, store, llm, log, rest }) {
+  const lines = [];
+  const guildId = config.guildId;
+
+  // --- channels ---
+  try {
+    const channels = (await rest.get(Routes.guildChannels(guildId))).filter((c) => c.type === 0);
+    const current = channels
+      .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+      .map((c) => `#${c.name} (${c.id})`);
+    const stored = refRows(store, '[ref:channels]').flatMap((r) => r.content.split('\n').slice(1));
+    const storedSet = new Set(stored.map((s) => s.trim()));
+    const currentSet = new Set(current);
+    const created = current.filter((c) => !storedSet.has(c));
+    const deleted = stored.filter((c) => c && !currentSet.has(c));
+
+    if (created.length || deleted.length) {
+      writeReference(store, '[ref:channels]', current);
+      if (created.length) lines.push(`New channels appeared: ${created.join(', ')}`);
+      if (deleted.length) {
+        lines.push(`Channels deleted: ${deleted.join(', ')}`);
+        for (const dead of deleted) {
+          const id = dead.match(/\((\d+)\)/)?.[1];
+          if (!id) continue;
+          for (const m of store.channelTop(id, 50)) {
+            if (!m.pinned) store.decayMemory(m.id);
+          }
+        }
+      }
+    }
+  } catch (err) {
+    log.warn({ err: err.message }, 'dream: channel diff failed');
+  }
+
+  // --- emojis (new ones get a vision description) ---
+  try {
+    const emojis = await rest.get(Routes.guildEmojis(guildId));
+    const emojiNames = emojis.map((e) => `:${e.name}:`).sort();
+    const stored = new Set(
+      refRows(store, '[ref:emojis]').flatMap((r) => r.content.split('\n').slice(1).join(' ').match(/:[^:\s]+:/g) || [])
+    );
+    const fresh = emojis.filter((e) => !stored.has(`:${e.name}:`));
+
+    for (const e of fresh) {
+      const url = `https://cdn.discordapp.com/emojis/${e.id}.${e.animated ? 'gif' : 'png'}`;
+      try {
+        const res = await llm.chat({
+          purpose: 'vision',
+          model: config.model.visionModel || config.model.id,
+          temperature: 0.3,
+          maxTokens: 300,
+          extra: { reasoning: { enabled: false } },
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: 'Describe this Discord emoji in one short line: what or who is depicted.' },
+                { type: 'image_url', image_url: { url } },
+              ],
+            },
+          ],
+        });
+        const desc = (res.choices?.[0]?.message?.content || '').trim().replace(/\s+/g, ' ').slice(0, 150);
+        store.writeMemory({
+          scope: 'guild',
+          content: `Emoji :${e.name}: — ${desc}`,
+          kind: 'observation',
+          source: 'dream',
+        });
+        lines.push(`New emoji seen and described: :${e.name}:`);
+      } catch (err) {
+        log.warn({ emoji: e.name, err: err.message }, 'dream: emoji vision failed');
+        lines.push(`New emoji (vision failed): :${e.name}:`);
+      }
+    }
+
+    if (fresh.length || emojiNames.length !== stored.size) {
+      writeReference(store, '[ref:emojis]', emojiNames);
+    }
+  } catch (err) {
+    log.warn({ err: err.message }, 'dream: emoji diff failed');
+  }
+
+  return lines;
+}

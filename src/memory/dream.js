@@ -1,8 +1,12 @@
 // Dreaming: periodic consolidation of the memory STORE — the dream never reads
-// channel messages. The librarian reviews memories changed since the last dream
-// and emits structural ops (merge/delete/decay/promote) applied in one transaction.
-// New facts enter the store only via the model's memory_write tool during chats.
+// channel messages, but it DOES diff world state (channels, emojis) against its
+// reference memories: new/deleted channels become lore, new emojis get vision
+// descriptions. The librarian reviews memories changed since the last dream and
+// emits structural ops (merge/delete/decay/promote) applied in one transaction.
+// New facts enter the store mainly via the model's memory_write tool during chats.
 // The parser and op applier are exported pure for testing.
+import { REST } from 'discord.js';
+import { diffWorld } from './reference.js';
 
 const DREAM_SYSTEM = `You are the memory subsystem of a Discord bot. You will be given the memory entries that changed since the last dream (with ids). Your job: keep the memory store small, accurate and useful.
 
@@ -27,10 +31,22 @@ export async function runDream({ config, log, llm, store }) {
   const dreamId = store.startDream();
 
   try {
+    // World diff: channels + emojis vs. the pinned reference memories. New emojis
+    // get vision descriptions; new/deleted channels become lore for the librarian.
+    let worldLines = [];
+    if (config.discordToken) {
+      try {
+        const rest = new REST({ version: '10' }).setToken(config.discordToken);
+        worldLines = await diffWorld({ config, store, llm, log, rest });
+      } catch (err) {
+        log.warn({ err: err.message }, 'dream: world diff failed');
+      }
+    }
+
     const mems = store.listUpdatedSince(new Date(sinceMs).toISOString());
-    if (!mems.length) {
-      store.finishDream(dreamId, { skipped: 'no memories changed since last dream' });
-      log.info('dream skipped — no memories changed');
+    if (!mems.length && !worldLines.length) {
+      store.finishDream(dreamId, { skipped: 'no memories changed and no world diffs' });
+      log.info('dream skipped — nothing new');
       return { skipped: true };
     }
 
@@ -46,14 +62,14 @@ export async function runDream({ config, log, llm, store }) {
       extra: { reasoning: { enabled: false } },
       messages: [
         { role: 'system', content: DREAM_SYSTEM },
-        { role: 'user', content: buildDreamPrompt({ memories: memLines, sinceIso: new Date(sinceMs).toISOString() }) },
+        { role: 'user', content: buildDreamPrompt({ memories: memLines, worldLines, sinceIso: new Date(sinceMs).toISOString() }) },
       ],
     });
 
     const ops = parseDreamOps(res.choices?.[0]?.message?.content || '');
     const stats = applyDreamOps({ store, ops });
-    store.finishDream(dreamId, { memoriesReviewed: memLines.length, ops: stats });
-    log.info({ ...stats, memoriesReviewed: memLines.length }, 'dream complete');
+    store.finishDream(dreamId, { memoriesReviewed: memLines.length, worldChanges: worldLines.length, ops: stats });
+    log.info({ ...stats, memoriesReviewed: memLines.length, worldChanges: worldLines.length }, 'dream complete');
     return stats;
   } catch (err) {
     store.finishDream(dreamId, { error: err.message });
@@ -61,12 +77,15 @@ export async function runDream({ config, log, llm, store }) {
   }
 }
 
-function buildDreamPrompt({ memories, sinceIso }) {
+function buildDreamPrompt({ memories, worldLines, sinceIso }) {
   return `Time now: ${new Date().toISOString()}. Last dream: ${sinceIso}.
-Below: the memory entries that changed since the last dream.
+Below: the memory entries that changed since the last dream, then world changes the bot noticed (new/deleted channels, new emojis).
 
 == CHANGED MEMORIES ==
 ${memories || '(none)'}
+
+== WORLD CHANGES ==
+${worldLines?.length ? worldLines.join('\n') : '(none — server layout is unchanged)'}
 
 Produce the ops JSON now.`;
 }
