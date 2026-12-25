@@ -13,15 +13,15 @@ import { buildRegistry } from './llm/tools/registry.js';
 
 export function createPipeline({ config, log, llm, store, client }) {
   return async function generate(job) {
-    const { channel, trigger, triggerMessage } = job;
+    const { channel, trigger, triggerMessage, via = 'mention' } = job;
     const guild = channel.guild;
     const gen = Math.random().toString(36).slice(2, 8);
 
     const triggerNote =
       trigger === 'mention'
-        ? `@mention by ${triggerMessage?.author?.username ?? 'someone'} (${triggerMessage?.author?.id ?? '?'}) -> reply to msg ${triggerMessage?.id ?? '?'} in #${channel.name}`
+        ? `${via === 'reply' ? 'reply to theory' : '@mention'} by ${triggerMessage?.author?.username ?? 'someone'} (${triggerMessage?.author?.id ?? '?'}) -> reply to msg ${triggerMessage?.id ?? '?'} in #${channel.name}`
         : `proactive roll (chance ${config.proactive.chance} every ${config.proactive.intervalMinutes}m) in #${channel.name}`;
-    log.info({ gen, trigger, channel: channel.id }, `gen ${gen} | trigger: ${triggerNote}`);
+    log.info({ gen, trigger, via, channel: channel.id }, `gen ${gen} | trigger: ${triggerNote}`);
 
     const { text: transcript, ordered, authorIds, authorNames } = await buildTranscript({
       channel,

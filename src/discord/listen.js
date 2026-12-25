@@ -19,10 +19,23 @@ export function attachListeners({ client, config, log, store, enqueue }) {
       // Empty allowed list = every channel the bot can see.
       const allowAll = config.channels.allowed.length === 0;
       if (!allowAll && !config.channels.allowed.includes(msg.channelId)) return;
-      if (!msg.mentions.has(client.user)) return;
 
-      log.info({ channel: msg.channelId, author: msg.author.id }, 'mention received');
-      enqueue({ channel: msg.channel, trigger: 'mention', triggerMessage: msg });
+      // Trigger: explicit @mention OR a reply to one of the bot's messages —
+      // a reply is essentially an @.
+      let via = null;
+      if (msg.mentions.has(client.user)) via = 'mention';
+      else if (msg.reference?.messageId) {
+        try {
+          const ref = await msg.channel.messages.fetch(msg.reference.messageId);
+          if (ref.author.id === client.user.id) via = 'reply';
+        } catch {
+          // referenced message unavailable — not a trigger
+        }
+      }
+      if (!via) return;
+
+      log.info({ channel: msg.channelId, author: msg.author.id, via }, 'trigger received');
+      enqueue({ channel: msg.channel, trigger: 'mention', triggerMessage: msg, via });
     } catch (err) {
       log.error({ err }, 'message handler failed');
     }
