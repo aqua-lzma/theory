@@ -77,11 +77,10 @@ export function loadConfig(env = process.env) {
   };
   config.proactive = {
     enabled: true,
-    intervalMinutes: 480, // tick every 8h...
-    chance: 0.2, // ...and speak on 20% of ticks -> expected ~1 message/40h
-    minHumanMessages: 3,
-    humanActivityWindowMinutes: 240,
-    cooldownMinutes: 120,
+    baseChancePct: 0.012, // % per human message since the bot's last in that channel;
+    maxChancePct: 10, // per-message cap — the chance never approaches 100
+    minIntervalMinutes: 120, // burst floor between proactive fires per channel
+    channels: {}, // per-channel overrides (private config): "<id>": { baseChancePct, maxChancePct, minIntervalMinutes, disabled }
     ...config.proactive,
   };
   config.dream = { enabled: true, intervalHours: 24, ...config.dream };

@@ -118,9 +118,8 @@ the dreamer keeps them fresh (and describes new emojis with vision).
 | `embedding.related` | "Related" memories injected into the prompt per generation (0 = off) | `5` |
 | `openrouter.referer` / `openrouter.title` / `openrouter.visibility` | OpenRouter app attribution: the app's URL (required to create an app page — its icon comes from that domain's favicon), display name, and `hidden` on the first request to keep it off public rankings | unset / `Theory` / unset |
 | `tools.maxIterations` | tool-loop round-trips before forcing an answer | `6` |
-| `proactive.intervalMinutes` / `proactive.chance` | roll every N minutes, speak on P of rolls | `480` / `0.2` |
-| `proactive.minHumanMessages` / `humanActivityWindowMinutes` | "room is alive" guardrail | `3` / `240` |
-| `proactive.cooldownMinutes` / `proactive.channelId` | anti-spam + target channel (defaults to first allowed channel) | `120` / `""` |
+| `proactive.baseChancePct` / `proactive.maxChancePct` | rising fire chance per human message since the bot's last in that channel: `p(n) = min(cap, base·n)`; fires renew every ≈√(π/2b) messages, so cadence self-adjusts to room activity | `0.012` / `10` |
+| `proactive.minIntervalMinutes` / `proactive.channels` | burst floor between fires; per-channel overrides (`baseChancePct`, `maxChancePct`, `minIntervalMinutes`, `disabled`) — ids live in private config | `120` / `{}` |
 | `dream.enabled` / `dream.intervalHours` | memory-store consolidation schedule | `true` / `24` |
 | `send.maxChunks` / `minDelayMs` / `maxDelayMs` / `typing` | delivery style | `3` / `2000` / `6000` / `true` |
 | `dryRun` | log instead of send (also `DRY_RUN=1` env) | `false` |

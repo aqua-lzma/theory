@@ -6,8 +6,9 @@ test('config loads with defaults and env overrides', () => {
   const config = loadConfig({ DRY_RUN: '1' });
   assert.equal(config.dryRun, true);
   assert.equal(config.window.messageLimit, 80);
-  assert.equal(config.proactive.chance, 0.2);
-  assert.equal(config.proactive.intervalMinutes, 480);
+  assert.equal(config.proactive.baseChancePct, 0.012);
+  assert.equal(config.proactive.maxChancePct, 10);
+  assert.equal(config.proactive.minIntervalMinutes, 120);
   assert.equal(config.memory.maxContentChars, 1000);
   assert.equal(config.memory.maxGuild, 100);
   assert.equal(config.memory.maxChannel, 100);

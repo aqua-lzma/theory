@@ -12,7 +12,7 @@ import { buildSystemPrompt, buildUserMessage } from './prompt.js';
 import { runToolLoop } from './llm/loop.js';
 import { buildRegistry } from './llm/tools/registry.js';
 
-export function createPipeline({ config, log, llm, store, client, embedder = null }) {
+export function createPipeline({ config, log, llm, store, client, embedder = null, proactiveRef = null }) {
   return async function generate(job) {
     const { channel, trigger, triggerMessage, via = 'mention' } = job;
     const guild = channel.guild;
@@ -21,7 +21,7 @@ export function createPipeline({ config, log, llm, store, client, embedder = nul
     const triggerNote =
       trigger === 'mention'
         ? `${via === 'reply' ? 'reply to bot' : '@mention'} by ${triggerMessage?.author?.username ?? 'someone'} (${triggerMessage?.author?.id ?? '?'}) -> reply to msg ${triggerMessage?.id ?? '?'} in #${channel.name}`
-        : `proactive roll (chance ${config.proactive.chance} every ${config.proactive.intervalMinutes}m) in #${channel.name}`;
+        : `proactive roll (${job.chancePct ?? '?'}% at ${job.messagesSince ?? '?'} msgs since last) in #${channel.name}`;
     log.info({ gen, trigger, via, channel: channel.id }, `gen ${gen} | trigger: ${triggerNote}`);
 
     // Typing starts the moment the loop is triggered and pulses every ~7.5s
@@ -115,7 +115,11 @@ export function createPipeline({ config, log, llm, store, client, embedder = nul
       log,
       idNames: names,
     });
-    if (sent) store.touchChannelBot(channel.id);
+    if (sent) {
+      store.touchChannelBot(channel.id);
+      // The accrual restarts from an actual send — silence never resets it.
+      proactiveRef?.current?.resetChannel(channel.id);
+    }
     log.info({ gen, chars: reply.length }, `gen ${gen} | complete (${trace.length} loop steps)`);
     }
 

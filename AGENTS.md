@@ -17,7 +17,7 @@ triggered by @mentions or a rare random roll, with persistent memory in SQLite
 ```
 trigger                     one job = { channel, trigger, triggerMessage? }
   ├─ mention   src/discord/listen.js        (messageCreate, @bot or reply-to-bot in allowed channel)
-  └─ proactive src/triggers/proactive.js    (interval + chance + guardrails)
+  └─ proactive src/triggers/proactive.js    (rising chance per message since bot's last)
         │
         ▼
 src/queue.js                one generation at a time; proactive dropped if busy,
@@ -33,8 +33,9 @@ src/pipeline.js             the orchestrator — start reading here
 ```
 
 Schedulers: `src/triggers/dream.js` → `src/memory/dream.js` (nightly
-consolidation: librarian + retrospective; parse/apply ops are pure). Boot:
-`src/index.js`.
+consolidation: librarian + retrospective; parse/apply ops are pure). The
+proactive trigger is not a scheduler — it rides messageCreate in `listen.js`.
+Boot: `src/index.js`.
 
 ## File map
 
@@ -52,7 +53,8 @@ consolidation: librarian + retrospective; parse/apply ops are pure). Boot:
 | `src/llm/loop.js` | tool loop, silence semantics | loop policy (caps, nudges) |
 | `src/llm/tools/discord.js` | search (guild+channel), read_channel, get_message, look_at_image, get_user, react | new Discord capability |
 | `src/llm/tools/memory.js` | memory_write/search/list/update/delete/link | new memory capability |
-| `src/discord/listen.js` | messageCreate: tracking + mention/reply trigger | trigger rules |
+| `src/discord/listen.js` | messageCreate: tracking + cache write + mention/reply trigger + proactive accrual roll | trigger rules |
+| `src/triggers/proactive.js` | message-count-driven proactive: rising chance `min(cap, base·n)` per message since the bot's last; counter resets on send | proactive cadence/curve |
 | `src/discord/commands.js` | slash commands: boot-time registry wipe + /flush-channel | command surface |
 | `src/discord/transcript.js` | transcript formatting (pure fn exported) | transcript format |
 | `src/discord/send.js` | chunking, delay, DRY_RUN (chunkMessage pure) | delivery behavior |
@@ -141,11 +143,11 @@ consolidation: librarian + retrospective; parse/apply ops are pure). Boot:
 3. No registration needed elsewhere; `registry.js` picks the array up.
 4. If it's testable pure logic, export it and add a test.
 
-**Add a trigger**: mirror `src/triggers/proactive.js` — a module exporting
-`startX({ config, log, client, store, enqueue })` that calls
-`enqueue({ channel, trigger: 'x' })`; wire it in `src/index.js`; handle the new
-trigger name in `src/prompt.js` (buildUserMessage) and `src/queue.js` (dropping
-policy for non-mention triggers).
+**Add a trigger**: mirror `src/triggers/proactive.js` — a module exporting a
+factory `createX({ config, log, store, enqueue })` (or `startX` for timers) that
+calls `enqueue({ channel, trigger: 'x' })`; wire it in `src/index.js`; handle the
+new trigger name in `src/prompt.js` (buildUserMessage) and `src/queue.js`
+(dropping policy for non-mention triggers).
 
 **Change the persona**: edit `prompts/system-prompt.md` (rules — committed),
 `prompts/character.md` and `prompts/anchoring.md` (identity + standing notes —

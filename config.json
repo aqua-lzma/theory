@@ -33,12 +33,10 @@
   "tools": { "maxIterations": 6 },
   "proactive": {
     "enabled": true,
-    "intervalMinutes": 480,
-    "chance": 0.2,
-    "minHumanMessages": 3,
-    "humanActivityWindowMinutes": 240,
-    "cooldownMinutes": 120,
-    "channelId": ""
+    "baseChancePct": 0.012,
+    "maxChancePct": 10,
+    "minIntervalMinutes": 120,
+    "channels": {}
   },
   "dream": { "enabled": true, "intervalHours": 24 },
   "send": { "maxChunks": 3, "minDelayMs": 2000, "maxDelayMs": 6000, "typing": true },

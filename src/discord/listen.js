@@ -4,7 +4,7 @@
 // crash the bot.
 import { Events } from 'discord.js';
 
-export function attachListeners({ client, config, log, store, enqueue }) {
+export function attachListeners({ client, config, log, store, enqueue, proactive = null }) {
   client.on(Events.MessageCreate, async (msg) => {
     try {
       // Cache first — bot messages too (they are search + friction-window context).
@@ -40,7 +40,8 @@ export function attachListeners({ client, config, log, store, enqueue }) {
       if (!allowAll && !config.channels.allowed.includes(msg.channelId)) return;
 
       // Trigger: explicit @mention OR a reply to one of the bot's messages —
-      // a reply is essentially an @.
+      // a reply is essentially an @. Mentions never also roll the proactive
+      // chance; every other human message in an allowed channel does.
       let via = null;
       if (msg.mentions.has(client.user)) via = 'mention';
       else if (msg.reference?.messageId) {
@@ -51,10 +52,14 @@ export function attachListeners({ client, config, log, store, enqueue }) {
           // referenced message unavailable — not a trigger
         }
       }
-      if (!via) return;
+      if (via) {
+        log.info({ channel: msg.channelId, author: msg.author.id, via }, 'trigger received');
+        enqueue({ channel: msg.channel, trigger: 'mention', triggerMessage: msg, via });
+        return;
+      }
 
-      log.info({ channel: msg.channelId, author: msg.author.id, via }, 'trigger received');
-      enqueue({ channel: msg.channel, trigger: 'mention', triggerMessage: msg, via });
+      // Proactive accrual: rising chance per message since the bot's last here.
+      proactive?.noteChannelMessage({ channel: msg.channel, selfId: client.user.id });
     } catch (err) {
       log.error({ err }, 'message handler failed');
     }

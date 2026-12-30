@@ -116,6 +116,13 @@ export function makeStore(db) {
     updateMessageRow: db.prepare('UPDATE messages SET content = @content, edited_at = @edited_at WHERE id = @id'),
     deleteMessage: db.prepare('DELETE FROM messages WHERE id = ?'),
     countMessages: db.prepare('SELECT COUNT(*) AS n FROM messages'),
+    countSinceLastBot: db.prepare(`
+      SELECT COUNT(*) AS n,
+             (SELECT MAX(created_at) FROM messages WHERE channel_id = @ch AND author_id = @self) AS lastBotAt
+        FROM messages
+       WHERE channel_id = @ch
+         AND author_id != @self
+         AND created_at > COALESCE((SELECT MAX(created_at) FROM messages WHERE channel_id = @ch AND author_id = @self), '')`),
     messagesSince: db.prepare(
       'SELECT id, channel_id, channel_name, author_id, author_name, content, created_at FROM messages WHERE created_at > ? ORDER BY created_at DESC LIMIT ?'
     ),
@@ -477,6 +484,13 @@ export function makeStore(db) {
     return stmt.messagesSince.all(iso, limit);
   }
 
+  // Proactive-trigger accrual: human (non-self) cached messages since the bot's
+  // last cached message in a channel, plus that last-bot timestamp. The counter
+  // may count other bots as conversation — accepted simplification.
+  function countMessagesSinceLastBot(channelId, selfId) {
+    return stmt.countSinceLastBot.get({ ch: channelId, self: selfId });
+  }
+
   // FTS5 keyword search over the cache. `query` is free text — split into tokens
   // (FTS5 chars only) and joined as implicit ANDs; anything else would be parsed
   // as FTS5 syntax. before/after accept ISO dates or message ids.
@@ -595,6 +609,7 @@ export function makeStore(db) {
     updateMessage,
     deleteMessage,
     messageCount,
+    countMessagesSinceLastBot,
     messagesSince,
     searchMessages,
     countSearchMessages,

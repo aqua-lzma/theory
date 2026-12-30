@@ -13,7 +13,7 @@ import { createQueue } from './queue.js';
 import { createClient } from './discord/client.js';
 import { attachListeners } from './discord/listen.js';
 import { registerCommands, attachCommandHandler } from './discord/commands.js';
-import { startProactive } from './triggers/proactive.js';
+import { createProactive } from './triggers/proactive.js';
 import { startDreamer } from './triggers/dream.js';
 
 async function main() {
@@ -60,10 +60,14 @@ async function main() {
   await registerCommands({ client, config, log });
   attachCommandHandler({ client, config, log, store });
 
-  const pipeline = createPipeline({ config, log, llm, store, client, embedder });
+  // The proactive trigger needs the queue, the pipeline needs the proactive
+  // reset hook — broken with a late-bound ref (set right after the queue exists).
+  const proactiveRef = { current: null };
+  const pipeline = createPipeline({ config, log, llm, store, client, embedder, proactiveRef });
   const enqueue = createQueue({ run: pipeline, log });
-  attachListeners({ client, config, log, store, enqueue });
-  startProactive({ config, log, client, store, enqueue });
+  const proactive = createProactive({ config, log, store, enqueue });
+  proactiveRef.current = proactive;
+  attachListeners({ client, config, log, store, enqueue, proactive });
   startDreamer({ config, log, client, store, llm, embedder });
 
   if (config.dryRun) log.warn('DRY_RUN is on — outgoing messages will be logged, not sent');

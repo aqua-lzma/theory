@@ -103,6 +103,7 @@ const MIGRATIONS = [
     edited_at TEXT
   );
   CREATE INDEX idx_messages_channel ON messages (channel_id, id);
+  CREATE INDEX idx_messages_channel_created ON messages (channel_id, created_at);
   CREATE INDEX idx_messages_author ON messages (author_id);
   CREATE INDEX idx_messages_created ON messages (created_at);
   CREATE VIRTUAL TABLE message_fts USING fts5(content, message_id UNINDEXED);

@@ -1,59 +1,95 @@
-// Proactive trigger: every intervalMinutes, roll `chance`; if it hits AND the room
-// is alive (enough recent human messages) AND the bot's cooldown has passed,
-// enqueue a proactive generation. Default: every 8h, 20% chance.
-export function startProactive({ config, log, client, store, enqueue }) {
-  const p = config.proactive;
-  if (!p.enabled || !p.chance) return null;
+// Proactive trigger, message-count-driven (no interval timer): every human
+// message in an allowed channel rolls dice with a chance that rises with the
+// number of messages since the bot's last message in that channel —
+// p(n) = min(maxChancePct, baseChancePct * n). Busy rooms reach a given n
+// sooner, so the cadence self-adjusts to channel activity; a quiet room simply
+// never accrues chance. Silence (the model choosing not to speak) does not
+// reset the accrual — only an actual send does.
+//
+// Calibration: fires renew every E[N] ≈ sqrt(pi / (2·base)) messages (uncapped
+// regime), so a channel with λ human messages/hour fires λ/E[N] times per hour.
+// The default base 0.012% puts E[N] ≈ 115 messages — roughly one fire per 4h at
+// a 32 msg/h room, one per ~2.5 days at a 2 msg/h room. Per-channel overrides
+// live in config.proactive.channels (private config — channel ids never hit git).
+const DEFAULTS = { baseChancePct: 0.012, maxChancePct: 10, minIntervalMinutes: 120, disabled: false };
 
-  const tickMs = Math.max(p.intervalMinutes, 1) * 60_000;
-  log.info({ everyMinutes: p.intervalMinutes, chance: p.chance }, 'proactive trigger armed');
-
-  const timer = setInterval(() => {
-    attemptRoll({ config, log, client, store, enqueue }).catch((err) =>
-      log.error({ err }, 'proactive roll failed')
-    );
-  }, tickMs);
-  timer.unref?.();
-  return timer;
+// Pure: the fire probability (0..1) at n messages since the bot's last message.
+export function proactiveChance(n, { baseChancePct, maxChancePct }) {
+  if (!(n > 0)) return 0;
+  return Math.min(maxChancePct, baseChancePct * n) / 100;
 }
 
-async function attemptRoll({ config, log, client, store, enqueue }) {
-  const p = config.proactive;
-  if (Math.random() >= p.chance) return;
+// Pure: merge the per-channel override (config.proactive.channels[id]) over the
+// global proactive defaults.
+export function resolveProactiveChannel(p, channelId) {
+  const o = p?.channels?.[channelId] ?? {};
+  return {
+    baseChancePct: o.baseChancePct ?? p?.baseChancePct ?? DEFAULTS.baseChancePct,
+    maxChancePct: o.maxChancePct ?? p?.maxChancePct ?? DEFAULTS.maxChancePct,
+    minIntervalMinutes: o.minIntervalMinutes ?? p?.minIntervalMinutes ?? DEFAULTS.minIntervalMinutes,
+    disabled: o.disabled ?? false,
+  };
+}
 
-  const channelId = p.channelId || config.channels.allowed[0] || config.channels.watched[0];
-  if (!channelId) {
-    log.warn('proactive: no target channel — set proactive.channelId in config.json');
-    return;
-  }
-  const channel = await client.channels.fetch(channelId).catch(() => null);
-  if (!channel?.isTextBased()) {
-    log.warn({ channelId }, 'proactive: channel unavailable');
-    return;
-  }
+export function createProactive({ config, log, store, enqueue, rng = Math.random, now = Date.now }) {
+  if (!config.proactive?.enabled) return null;
+  const counters = new Map(); // channelId -> { n, lastFireMs, initialized }
 
-  // Guardrail 1: the room must be alive — enough human messages recently.
-  const now = Date.now();
-  const windowMs = p.humanActivityWindowMinutes * 60_000;
-  const fetched = await channel.messages.fetch({ limit: 50 }).catch(() => null);
-  const humanRecent = fetched
-    ? [...fetched.values()].filter((m) => !m.author.bot && now - m.createdTimestamp < windowMs)
-    : [];
-  if (humanRecent.length < p.minHumanMessages) {
-    log.info({ humanMessages: humanRecent.length, needed: p.minHumanMessages }, 'proactive: room too quiet');
-    return;
-  }
-
-  // Guardrail 2: per-channel cooldown since the bot's last message.
-  const state = store.getChannelState(channelId);
-  if (state?.last_bot_message_at) {
-    const sinceMin = (now - Date.parse(state.last_bot_message_at)) / 60_000;
-    if (sinceMin < p.cooldownMinutes) {
-      log.info({ sinceMin: Math.round(sinceMin) }, 'proactive: cooldown active');
-      return;
+  function initFromCache(channelId, selfId) {
+    const st = stateFor(channelId);
+    if (st.initialized) return st;
+    st.initialized = true;
+    try {
+      // Continue the accrual across restarts: human messages since the bot's
+      // last cached message in this channel.
+      const r = store.countMessagesSinceLastBot(channelId, selfId);
+      st.n = r?.n ?? 0;
+      st.lastFireMs = r?.lastBotAt ? Date.parse(r.lastBotAt) : 0;
+    } catch (err) {
+      log.warn({ err: err.message }, 'proactive counter init failed — starting from zero');
     }
+    return st;
   }
 
-  log.info({ channelId }, 'proactive: speaking up');
-  enqueue({ channel, trigger: 'proactive' });
+  function stateFor(channelId) {
+    let st = counters.get(channelId);
+    if (!st) {
+      st = { n: 0, lastFireMs: 0, initialized: false };
+      counters.set(channelId, st);
+    }
+    return st;
+  }
+
+  return {
+    // Called from listen.js for every human guild message in an allowed channel
+    // that was not itself a mention/reply trigger.
+    noteChannelMessage({ channel, selfId }) {
+      const channelId = channel.id;
+      const cfg = resolveProactiveChannel(config.proactive, channelId);
+      if (cfg.disabled) return;
+      const st = initFromCache(channelId, selfId);
+      st.n += 1;
+
+      const p = proactiveChance(st.n, cfg);
+      if (rng() >= p) return;
+
+      const sinceMin = (now() - st.lastFireMs) / 60_000;
+      if (st.lastFireMs && sinceMin < cfg.minIntervalMinutes) {
+        log.info({ channelId, sinceMin: Math.round(sinceMin) }, 'proactive: rolled a hit inside the min interval — held');
+        return;
+      }
+      st.lastFireMs = now();
+      log.info(
+        { channelId, messagesSince: st.n, chancePct: +(p * 100).toFixed(3) },
+        'proactive: speaking up'
+      );
+      enqueue({ channel, trigger: 'proactive', chancePct: +(p * 100).toFixed(3), messagesSince: st.n });
+    },
+
+    // The bot actually sent a message in this channel — the accrual restarts.
+    resetChannel(channelId) {
+      const st = counters.get(channelId);
+      if (st) st.n = 0;
+    },
+  };
 }
