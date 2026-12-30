@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatTranscript } from '../src/discord/transcript.js';
+import { buildTranscript, formatTranscript } from '../src/discord/transcript.js';
 import { chunkMessage, resolvePings } from '../src/discord/send.js';
 
 function mkMsg(id, { authorId, name, content, bot = false, created = 0, replyTo = null, attachments = [] }) {
@@ -51,6 +51,49 @@ test('marks bots, self, replies, attachments; truncates long content', () => {
 test('empty content renders a placeholder', () => {
   const msgs = [mkMsg('m1', { authorId: '1', name: 'alice', content: '' })];
   assert.match(formatTranscript(msgs, { maxChars: 50 }), /\(no text\)/);
+});
+
+test('mention targets render with their nickname, same as author lines', () => {
+  const t0 = new Date('2026-01-01T12:00:00').getTime();
+  const msg = {
+    ...mkMsg('m1', { authorId: '1', name: 'alice', content: 'hi <@2>', created: t0 }),
+    mentions: {
+      users: new Map([['2', { id: '2', globalName: 'BobGlobal', username: 'bob99' }]]),
+      members: new Map([['2', { displayName: 'BobNick' }]]),
+    },
+  };
+  const lines = formatTranscript([msg], { maxChars: 300 }).split('\n');
+  assert.match(lines[0], /hi @BobNick/);
+  assert.doesNotMatch(lines[0], /BobGlobal|bob99/);
+
+  // no member cached -> falls back to globalName/username
+  const noMember = {
+    ...mkMsg('m2', { authorId: '1', name: 'alice', content: 'hi <@2>', created: t0 }),
+    mentions: { users: new Map([['2', { id: '2', globalName: 'BobGlobal', username: 'bob99' }]]) },
+  };
+  assert.match(formatTranscript([noMember], { maxChars: 300 }), /hi @BobGlobal/);
+});
+
+test('buildTranscript returns the full names map, including mention-only users', async () => {
+  const t0 = new Date('2026-01-01T12:00:00').getTime();
+  const spoke = mkMsg('m1', { authorId: '1', name: 'alice', content: 'hi <@2>', created: t0 });
+  const mentioned = { ...spoke, mentions: { users: new Map([['2', { id: '2', globalName: 'Bob', username: 'b' }]]) } };
+  const channel = { messages: { fetch: async () => new Map([['m1', mentioned]]) } };
+
+  const { text, authorIds, authorNames, names } = await buildTranscript({
+    channel,
+    limit: 10,
+    maxChars: 300,
+    selfId: '9',
+    selfName: 'theory',
+  });
+
+  assert.match(text, /@Bob/);
+  assert.equal(names.get('9'), 'theory');
+  assert.equal(names.get('1'), 'alice');
+  assert.equal(names.get('2'), 'Bob');
+  assert.ok(names.has('2') && !authorIds.includes('2'), 'mention-only user is pingable but not an author');
+  assert.equal(authorNames.get('1'), 'alice');
 });
 
 test('chunkMessage keeps every paragraph and respects the limit', () => {

@@ -68,6 +68,24 @@ export function makeStore(db) {
     listUpdatedSince: db.prepare(
       'SELECT * FROM memories WHERE updated_at > ? ORDER BY updated_at DESC LIMIT 200'
     ),
+    // Dream curate rotation: weakest rows of ONE scope, regardless of recent edits —
+    // rows that never change still deserve a quality pass.
+    listCurateCandidates: db.prepare(`
+      SELECT * FROM memories
+      WHERE scope = ? AND kind != 'reference' AND pinned = 0
+      ORDER BY strength ASC, updated_at ASC LIMIT ?
+    `),
+    // Over-long rows offered for the compress op (reference rows are deliberately long).
+    listLongMemories: db.prepare(`
+      SELECT * FROM memories
+      WHERE kind != 'reference' AND pinned = 0 AND length(content) > ?
+      ORDER BY length(content) DESC LIMIT ?
+    `),
+    listLoreContents: db.prepare(`
+      SELECT id, scope, content FROM memories
+      WHERE kind != 'reference' AND pinned = 0
+      ORDER BY strength DESC, updated_at DESC LIMIT ?
+    `),
     memoryStats: db.prepare('SELECT scope, COUNT(*) AS n FROM memories GROUP BY scope'),
   };
 
@@ -382,6 +400,9 @@ export function makeStore(db) {
       stmt.finishDream.run({ id, now: finishedAt ?? nowIso(), stats: JSON.stringify(stats ?? {}) }),
     lastDream: () => stmt.lastDream.get(),
     listUpdatedSince: (iso) => stmt.listUpdatedSince.all(iso),
+    listCurateCandidates: (scope, limit = 40) => stmt.listCurateCandidates.all(scope, limit),
+    listLongMemories: (minLen, limit = 20) => stmt.listLongMemories.all(minLen, limit),
+    listLoreContents: (limit = 50) => stmt.listLoreContents.all(limit),
     // Per-scope row counts for the dreamer's cap check: { total, guild, channel, user }.
     stats: () => {
       const out = { total: 0, guild: 0, channel: 0, user: 0 };

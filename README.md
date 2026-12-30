@@ -16,9 +16,12 @@ Every generation assembles one window and hands it to the model:
 
 Triggers: an **@mention** (replies directly) or a **random roll** (default: every
 8h tick, 20% chance, guardrailed by recent activity + cooldown; posts a plain
-message). A nightly **dream** job consolidates the memory store (merge / prune /
-decay / promote) and diffs world state — new/deleted channels become lore, new
-emojis get vision descriptions — never reading raw messages.
+message). A nightly **dream** job consolidates the memory store in two passes:
+a **librarian** (merge / prune / decay / promote / compress, plus a rotating
+quality pass over the weakest rows of one scope) and a **retrospective** that
+reads a bounded window of recent channel messages and learns from recurring
+friction — moments where members had to correct the bot. It also diffs world
+state: new/deleted channels become lore, new emojis get vision descriptions.
 
 ## Private configuration
 
@@ -96,7 +99,7 @@ the dreamer keeps them fresh (and describes new emojis with vision).
 
 | key | meaning | default |
 |---|---|---|
-| `model.id` | OpenRouter model slug for chat | `mistralai/mistral-small-2603` |
+| `model.id` | OpenRouter model slug for chat | `qwen/qwen3.8-27b` |
 | `model.dreamModel` | model for nightly consolidation dreams | falls back to `model.id` |
 | `model.visionModel` | model for `look_at_image` and emoji vision | `qwen/qwen3.8-27b` |
 | `model.reasoning` | reasoning effort: `none` (default) / `low` / `medium` / `high` | `none` |
@@ -104,7 +107,7 @@ the dreamer keeps them fresh (and describes new emojis with vision).
 | `window.messageLimit` / `window.maxMessageChars` | transcript size | `80` / `300` |
 | `memory.budgetChars` | total memory block budget (~4 chars/token) | `10000` |
 | `memory.guildTop` / `channelTop` / `perUserTop` | rows fetched per scope | `10` / `10` / `5` |
-| `memory.maxContentChars` | per-memory write limit — `memory_write` / `memory_update` reject longer content (never truncate) | `1000` |
+| `memory.maxContentChars` | per-memory write limit — `memory_write` / `memory_update` reject longer content, and the dream's retrospective refuses over-length lessons (never truncate) | `1000` |
 | `memory.maxGuild` / `maxChannel` / `maxUser` | per-scope store caps — the nightly dream prunes over-cap scopes (pinned + reference rows exempt) | `100` / `100` / `100` |
 | `tools.maxIterations` | tool-loop round-trips before forcing an answer | `6` |
 | `proactive.intervalMinutes` / `proactive.chance` | roll every N minutes, speak on P of rolls | `480` / `0.2` |

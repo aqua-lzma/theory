@@ -23,7 +23,9 @@ export function formatTranscript(orderedMessages, { maxChars = 300, selfId = nul
     names.set(msg.author.id, displayName(msg));
     if (msg.mentions?.users) {
       for (const [id, user] of msg.mentions.users) {
-        names.set(id, user.globalName || user.username);
+        // Nickname first so mention targets render exactly like author lines do.
+        const member = msg.mentions.members?.get(id);
+        names.set(id, member?.displayName || user.globalName || user.username);
       }
     }
   }
@@ -67,9 +69,12 @@ export async function buildTranscript({ channel, limit, maxChars, selfId, selfNa
   const ordered = [...fetched.values()]
     .filter((m) => m.createdTimestamp > afterMs)
     .sort((a, b) => a.createdTimestamp - b.createdTimestamp);
-  const mentionNames = new Map(selfId ? [[selfId, selfName || 'you']] : []);
-  const text = formatTranscript(ordered, { maxChars, selfId, mentionNames });
+  const names = new Map(selfId ? [[selfId, selfName || 'you']] : []);
+  const text = formatTranscript(ordered, { maxChars, selfId, mentionNames: names });
   const authorIds = [...new Set(ordered.filter((m) => !m.author.bot).map((m) => m.author.id))];
   const authorNames = new Map(ordered.map((m) => [m.author.id, displayName(m)]));
-  return { text, ordered, authorIds, authorNames };
+  // `names` covers every id visible in the window (authors + mention targets) and
+  // is what outgoing pings resolve against — someone mentioned but never speaking
+  // can still be pinged.
+  return { text, ordered, authorIds, authorNames, names };
 }

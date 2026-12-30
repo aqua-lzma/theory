@@ -1,5 +1,5 @@
 // One-off: run a dream immediately against the memory store and print the stats.
-// Purely local — no Discord connection needed.
+// No gateway connection needed (REST reads for the world diff + friction window).
 // Usage: npm run dream
 import 'dotenv/config';
 import { loadConfig } from '../src/config.js';

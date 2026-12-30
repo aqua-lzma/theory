@@ -39,7 +39,7 @@ export function createPipeline({ config, log, llm, store, client }) {
     }
 
     async function runGeneration() {
-    const { text: transcript, ordered, authorIds, authorNames } = await buildTranscript({
+    const { text: transcript, ordered, authorIds, authorNames, names } = await buildTranscript({
       channel,
       limit: config.window.messageLimit,
       maxChars: config.window.maxMessageChars,
@@ -104,7 +104,7 @@ export function createPipeline({ config, log, llm, store, client }) {
       config,
       dryRun: config.dryRun,
       log,
-      idNames: authorNames,
+      idNames: names,
     });
     if (sent) store.touchChannelBot(channel.id);
     log.info({ gen, chars: reply.length }, `gen ${gen} | complete (${trace.length} loop steps)`);

@@ -1,6 +1,6 @@
 {
   "model": {
-    "id": "mistralai/mistral-small-2603",
+    "id": "qwen/qwen3.8-27b",
     "visionModel": "qwen/qwen3.8-27b",
     "temperature": 0.9,
     "maxTokens": 800,

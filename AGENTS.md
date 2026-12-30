@@ -33,7 +33,8 @@ src/pipeline.js             the orchestrator — start reading here
 ```
 
 Schedulers: `src/triggers/dream.js` → `src/memory/dream.js` (nightly
-consolidation; parse/apply ops are pure). Boot: `src/index.js`.
+consolidation: librarian + retrospective; parse/apply ops are pure). Boot:
+`src/index.js`.
 
 ## File map
 
@@ -44,7 +45,7 @@ consolidation; parse/apply ops are pure). Boot: `src/index.js`.
 | `src/db.js` | sqlite open + single clean base migration | schema changes (edit the base, rebuild the store) |
 | `src/memory/store.js` | ALL sql; scope validation; tags, aliases, decay/promote | new queries or memory semantics |
 | `src/memory/assemble.js` | memory block for the prompt (id-prefixed lines) + trim order + presence gating | memory budget/format changes |
-| `src/memory/dream.js` | librarian over changed memories, op parsing/application, store-cap pruning | dream behavior |
+| `src/memory/dream.js` | librarian + retrospective over the friction window; curate rotation, compress op, store-cap pruning; op parsing/application | dream behavior |
 | `src/memory/reference.js` | pinned reference memories + world diff (channels/emojis, emoji vision) | world-diff behavior |
 | `src/llm/client.js` | OpenRouter call + usage/cost logging | switching SDK/endpoint |
 | `src/llm/loop.js` | tool loop, silence semantics | loop policy (caps, nudges) |
@@ -77,9 +78,15 @@ consolidation; parse/apply ops are pure). Boot: `src/index.js`.
   channel, then guild; pinned rows rank first in every query.
 - **Memory limits are layered**: the memory tools enforce `memory.maxContentChars`
   per write (reject, never truncate); the dreamer prunes scopes over
-  `memory.maxGuild/maxChannel/maxUser`; the store's 2000-char slice is only a
+  `memory.maxGuild/maxChannel/maxUser` and compresses over-long rows via the
+  `compress` op; the store's 2000-char slice is only a
   backstop — dream `[ref:*]` reference chunks (1800 chars) must survive it, so
   never lower it below that.
+- **Dream reads a bounded friction window**: the nightly dream fetches recent
+  messages per text channel via REST (≤300 messages, 24k chars total) for the
+  retrospective pass — the only channel reading the dreamer does. Everything else
+  it sees comes from the store: changed memories, the rotating curate slice
+  (guild → channel → user), over-long rows, and the world diff.
 - **`config.private.json` + `prompts/character.md` / `prompts/anchoring.md` are
   gitignored** — persona name, character, anchoring, guild id and channel ids live
   only there (and on the server). The repo must contain no persona-specific info;
@@ -134,7 +141,8 @@ the store or rebuild it with your operator-side scripts — whichever is faster.
 - `npm test` runs `node --test test/` — no network, no tokens, in-memory sqlite.
 - Pure logic is exported for tests: `formatTranscript`, `chunkMessage`,
   `dateOrSnowflakeToSnowflake`, `parseDreamOps`, `applyDreamOps`,
-  `buildDreamPrompt`. Keep new logic
+  `buildDreamPrompt`, `nextCurateScope`, `renderFrictionWindow`,
+  `restMessageToTranscript`. Keep new logic
   pure where possible and test the pure part.
 - `test/imports.test.js` imports every module (except `index.js`, which runs
   main) to catch syntax/import breakage — add new modules there.

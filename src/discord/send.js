@@ -1,5 +1,5 @@
-// Outgoing message plumbing: chunk to Discord's 2000-char limit, resolve @Name pings
-// to real mentions, human-ish delay before sending, DRY_RUN support.
+// Outgoing message plumbing: resolve @Name pings to real mentions, chunk to
+// Discord's 2000-char limit, human-ish delay before sending, DRY_RUN support.
 // (Typing is owned by pipeline.js — it pulses from trigger time.)
 export function chunkMessage(text, limit = 2000) {
   if (text.length <= limit) return [text];

@@ -1,34 +1,87 @@
-// Dreaming: periodic consolidation of the memory STORE — the dream never reads
-// channel messages, but it DOES diff world state (channels, emojis) against its
+// Dreaming: periodic consolidation of the memory STORE — the dream reads a bounded
+// friction window (recent channel messages since the last dream, via REST) for its
+// retrospective pass, and diffs world state (channels, emojis) against its
 // reference memories: new/deleted channels become lore, new emojis get vision
-// descriptions. The librarian reviews memories changed since the last dream and
-// emits structural ops (merge/delete/decay/promote) applied in one transaction.
-// New facts enter the store mainly via the model's memory_write tool during chats.
+// descriptions. Two single-shot model calls per dream, no tool loop:
+//   1. the librarian reviews memories changed since the last dream + a rotating
+//      curate slice of the pool + over-long rows, and emits structural ops;
+//   2. the retrospective mines the friction window for recurring corrections of
+//      the bot's behavior and emits write/delete/merge ops.
 // The parser and op applier are exported pure for testing.
-import { REST } from 'discord.js';
+import { REST, Routes } from 'discord.js';
 import { diffWorld } from './reference.js';
+import { formatTranscript } from '../discord/transcript.js';
 
-const DREAM_SYSTEM = `You are the memory subsystem of a Discord bot. You will be given the memory entries that changed since the last dream (with ids). Your job: keep the memory store small, accurate and useful. The store is for DURABLE lore — ongoing traits, grudges, bits, relationships, server facts. It is not a chat diary.
+const nowIso = () => new Date().toISOString();
+
+const DREAM_SYSTEM = `You are the memory subsystem of a Discord bot. You will be given the memory entries that changed since the last dream (with ids), a rotating curate slice of the memory pool, and memories that are unusually long. Your job: keep the memory store small, accurate and useful. The store is for DURABLE lore — ongoing traits, grudges, bits, relationships, server facts. It is not a chat diary.
 
 Respond with ONLY a JSON object of this shape:
 {"ops":[{"type":"..."}]}
 
 Allowed ops:
 - {"type":"merge","ids":[1,2],"content":"..."} — several memories say the same thing; replace them with one better memory (the first id survives).
-- {"type":"delete","ids":[3]} — wrong, outdated, trivia, or ONE-OFF CONVERSATION RECAPS: day digests and single-moment chatter with no lasting relevance get deleted. When in doubt between keeping and deleting a one-off, delete it.
+- {"type":"delete","ids":[3]} — wrong, outdated, or ONE-OFF CONVERSATION RECAPS: day digests and single-moment chatter with no lasting relevance get deleted. When in doubt between keeping and deleting a one-off, delete it.
 - {"type":"decay","ids":[4]} — still true but not important right now; it will fade over time.
 - {"type":"promote","ids":[5]} — a recurring, important fact about a person or the server; moves to long-term guild memory.
+- {"type":"compress","ids":[7],"content":"..."} — a memory over 250 characters is bloated; replace it with a tighter version of the same content. Keep every distinct fact, keep names and dates verbatim, plain third-person notes — not telegraphic shorthand.
 
 Rules:
 - Never invent facts that are not supported by the memories given.
-- Prefer fewer, well-written memories over many small ones.
+- Prefer fewer, well-written memories over many small ones. A healthy pass is net-neutral or net-shrinking — never mint new facts.
 - Write memories as short third-person notes: "likes cheap instant ramen", "organizes the monthly game night".
+- The == CURATE == slice is a quality pass over rows you would otherwise never revisit: merge duplicates into one canonical memory, tighten wording into present-tense operational language ("X uses Y", not "X was changed to Y"), and consolidate one person's scattered traits into fewer, better notes. Delete a curate-row only when a better memory preserves its information; standalone low-value rows stay.
+- Uncertainty never justifies deleting genuine lore: if the evidence is insufficient, decay instead. Being ruthless is reserved for one-off recaps.
 - Do not rewrite memories that are already fine — but be ruthless about one-off recaps.
 - The STORE section shows current usage vs per-scope caps. When a scope is over cap, deleting down to cap is part of the job: pick the least valuable entries in that scope.`;
+
+const RETRO_SYSTEM = `You are the retrospective learning agent for a Discord bot. You receive a pre-rendered window of recent channel messages since the last dream. You learn only from recurring friction moments where members corrected, re-explained, or pushed back on the bot's behavior — a moment a future bot session should learn from.
+
+Fire on: someone correcting a mistake the bot made, repeating an instruction the bot didn't follow, telling the bot to stop or revert an unwanted action, or showing frustration at repeated bot behavior. Lines marked [you] are the bot's own messages.
+
+Do NOT fire on: a normal request or question; someone changing their own mind or fixing their own earlier message; a calm one-off "do X instead". The words no, not, error, fail or wrong inside an otherwise-normal sentence are not friction.
+
+Rules:
+1. Pattern, not one-off: extract only recurring behavior that is likely to happen again. Zero learnings is fine.
+2. Distill, do not transcribe: never quote anyone, never include dates, never preserve anger. Describe trigger conditions directly — no quotation marks at all, not even around illustrative trigger words.
+3. Root cause + correction: each learning must tell the bot what to do differently next time.
+4. The existing-lore list is there so you do not re-write what the store already knows — never write a memory that duplicates it. Never invent facts the window does not support.
+5. Uncertainty never justifies deleting a memory: only delete when the window clearly contradicts it.
+
+Respond with ONLY a JSON object of this shape:
+{"ops":[{"type":"..."}]}
+
+Allowed ops:
+- {"type":"write","scope":"guild","content":"..."} — a durable lesson about the bot's behavior in this server, short third-person note ("does not explain jokes when asked — that kills the bit").
+- {"type":"write","scope":"user","content":"...","user_ids":["123"]} — a durable lesson about a specific person; user_ids are the Discord ids from the transcript lines.
+- {"type":"delete","ids":[3]} — a memory the window clearly contradicts.
+- {"type":"merge","ids":[1,2],"content":"..."} — two memories say the same thing (first id survives).
+
+Content must stay under 1000 characters.`;
+
+const CURATE_ROTATION = ['guild', 'channel', 'user'];
+const LONG_MEMORY_MIN = 250;
+const LONG_MEMORY_LIMIT = 20;
+// The friction window: messages since the last dream, at most these many, each
+// message capped in chars, whole window capped in chars — the retro call reads it.
+const FRICTION_MAX_MESSAGES = 300;
+const FRICTION_MSG_CHARS = 200;
+const FRICTION_WINDOW_CHARS = 24_000;
+
+// Rotation cursor: which scope the curate slice covers this dream. Pure for tests.
+export function nextCurateScope(lastScope) {
+  const idx = CURATE_ROTATION.indexOf(lastScope);
+  return CURATE_ROTATION[(idx + 1) % CURATE_ROTATION.length];
+}
 
 export async function runDream({ config, log, llm, store }) {
   const last = store.lastDream();
   const sinceMs = last?.finished_at ? Date.parse(last.finished_at) : 0;
+  let prevScope = null;
+  try {
+    prevScope = JSON.parse(last?.stats_json || '{}').curatedScope ?? null;
+  } catch {} // malformed stats from an old dream — rotation just restarts at guild
+  const curateScope = nextCurateScope(prevScope);
   // The cursor is captured NOW and persisted as this dream's finished_at — anything
   // updated while the dream runs is picked up by the next one (no race).
   const listedAt = nowIso();
@@ -50,8 +103,12 @@ export async function runDream({ config, log, llm, store }) {
     const mems = store
       .listUpdatedSince(new Date(sinceMs).toISOString())
       .filter((m) => m.kind !== 'reference'); // reference rows are the world snapshot, maintained by the diff below
-    if (!mems.length && !worldLines.length) {
-      store.finishDream(dreamId, { skipped: 'no memories changed and no world diffs' }, listedAt);
+    const curateRows = store.listCurateCandidates(curateScope);
+    const longRows = store.listLongMemories(LONG_MEMORY_MIN, LONG_MEMORY_LIMIT);
+
+    if (!mems.length && !worldLines.length && !curateRows.length && !longRows.length) {
+      // Even the skip path persists the cursor so the rotation never stalls.
+      store.finishDream(dreamId, { skipped: 'nothing to review', curatedScope: curateScope }, listedAt);
       log.info('dream skipped — nothing new');
       return { skipped: true };
     }
@@ -72,6 +129,11 @@ export async function runDream({ config, log, llm, store }) {
           content: buildDreamPrompt({
             memories: memLines,
             worldLines,
+            curateScope,
+            curateLines: curateRows.map(
+              (m) => `[${m.id}] scope=${m.scope} strength=${m.strength.toFixed(2)} :: ${m.content}`
+            ),
+            longLines: longRows.map((m) => `[${m.id}] ${m.content}`),
             sinceIso: new Date(sinceMs).toISOString(),
             storeStats: store.stats(),
             caps: { guild: config.memory.maxGuild, channel: config.memory.maxChannel, user: config.memory.maxUser },
@@ -81,17 +143,82 @@ export async function runDream({ config, log, llm, store }) {
     });
 
     const ops = parseDreamOps(res.choices?.[0]?.message?.content || '');
-    const stats = applyDreamOps({ store, ops });
-    store.finishDream(dreamId, { memoriesReviewed: memLines.length, worldChanges: worldLines.length, ops: stats }, listedAt);
-    log.info({ ...stats, memoriesReviewed: memLines.length, worldChanges: worldLines.length }, 'dream complete');
-    return stats;
+    const stats = applyDreamOps({
+      store,
+      ops,
+      allowedTypes: ['merge', 'delete', 'decay', 'promote', 'compress'],
+    });
+
+    // Retrospective: mine the friction window for recurring corrections of the bot.
+    let retro = { skipped: 'no discord token' };
+    if (config.discordToken) {
+      try {
+        const rest = new REST({ version: '10' }).setToken(config.discordToken);
+        const window = await fetchFrictionWindow({
+          rest,
+          guildId: config.guildId,
+          sinceMs,
+          log,
+        });
+        if (window.channels.length) {
+          const self = await rest.get(Routes.user('@me'));
+          const retroRes = await llm.chat({
+            purpose: 'dream-retro',
+            model: config.model.dreamModel || config.model.id,
+            temperature: 0.2,
+            maxTokens: 2000,
+            messages: [
+              { role: 'system', content: RETRO_SYSTEM },
+              {
+                role: 'user',
+                content: buildRetroPrompt({
+                  windowText: renderFrictionWindow(window.channels, { selfId: self.id, selfName: self.username }),
+                  loreLines: store.listLoreContents(50).map(
+                    (m) => `[${m.id}] ${m.scope}: ${m.content.length > 80 ? m.content.slice(0, 80) + '…' : m.content}`
+                  ),
+                  sinceIso: new Date(sinceMs).toISOString(),
+                }),
+              },
+            ],
+          });
+          retro = applyDreamOps({
+            store,
+            ops: parseDreamOps(retroRes.choices?.[0]?.message?.content || ''),
+            allowedTypes: ['write', 'delete', 'merge'],
+            maxContentChars: config.memory.maxContentChars,
+          });
+        } else {
+          retro = { skipped: 'no messages since last dream' };
+        }
+      } catch (err) {
+        log.warn({ err: err.message }, 'dream: retrospective failed');
+        retro = { skipped: `error: ${err.message}` };
+      }
+    }
+
+    const result = { ...stats, curatedScope: curateScope, retro };
+    store.finishDream(dreamId, { memoriesReviewed: memLines.length, worldChanges: worldLines.length, ...result }, listedAt);
+    log.info(
+      { ...stats, memoriesReviewed: memLines.length, worldChanges: worldLines.length, curateScope, retro },
+      'dream complete'
+    );
+    return result;
   } catch (err) {
-    store.finishDream(dreamId, { error: err.message }, listedAt);
+    store.finishDream(dreamId, { error: err.message, curatedScope: curateScope }, listedAt);
     throw err;
   }
 }
 
-export function buildDreamPrompt({ memories, worldLines, sinceIso, storeStats = {}, caps = {} }) {
+export function buildDreamPrompt({
+  memories,
+  worldLines,
+  curateScope,
+  curateLines,
+  longLines,
+  sinceIso,
+  storeStats = {},
+  caps = {},
+}) {
   const scopes = ['guild', 'channel', 'user'];
   const counts = scopes.map((s) => `${s}: ${storeStats[s] || 0}/${caps[s] ?? '?'}`).join(', ');
   const over = scopes.filter((s) => caps[s] != null && (storeStats[s] || 0) > caps[s]);
@@ -101,6 +228,13 @@ export function buildDreamPrompt({ memories, worldLines, sinceIso, storeStats = 
         0
       )} of the least valuable entries in those scopes: one-off recaps, stale trivia, superseded duplicates, lowest strength first. Pinned and reference rows are exempt.`
     : '';
+  const curate =
+    curateLines?.length
+      ? `\n\n== CURATE (scope: ${curateScope}) ==\nRows that rarely change, weakest first — quality pass (see rules):\n${curateLines.join('\n')}`
+      : '';
+  const long = longLines?.length
+    ? `\n\n== LONG MEMORIES ==\nOver 250 characters — compress what is bloated:\n${longLines.join('\n')}`
+    : '';
   return `Time now: ${new Date().toISOString()}. Last dream: ${sinceIso}.
 Below: the memory entries that changed since the last dream, then world changes the bot noticed (new/deleted channels, new emojis).
 
@@ -108,7 +242,7 @@ Below: the memory entries that changed since the last dream, then world changes 
 ${memories || '(none)'}
 
 == WORLD CHANGES ==
-${worldLines?.length ? worldLines.join('\n') : '(none — server layout is unchanged)'}
+${worldLines?.length ? worldLines.join('\n') : '(none — server layout is unchanged)'}${curate}${long}
 
 == STORE ==
 ${counts}${prune}
@@ -116,13 +250,108 @@ ${counts}${prune}
 Produce the ops JSON now.`;
 }
 
-// qwen3-style models may emit <think>…</think> reasoning before the JSON — strip it.
-const nowIso = () => new Date().toISOString();
+export function buildRetroPrompt({ windowText, loreLines, sinceIso }) {
+  return `Time now: ${new Date().toISOString()}. Last dream: ${sinceIso}.
 
+== FRICTION WINDOW (channel messages since the last dream, oldest first) ==
+${windowText}
+
+== EXISTING LORE ==
+${loreLines?.length ? loreLines.join('\n') : '(the store is empty)'}
+
+Produce the ops JSON now ({"ops":[]} is a valid answer).`;
+}
+
+// --- Friction window: REST fetch + pure rendering -----------------------------
+
+// Map a raw REST channel-message JSON into the shape formatTranscript expects.
+export function restMessageToTranscript(m) {
+  const author = m.author || {};
+  return {
+    id: m.id,
+    author: {
+      id: author.id,
+      username: author.username,
+      globalName: author.global_name || author.username,
+      bot: !!author.bot,
+    },
+    member: { displayName: m.member?.nick || author.global_name || author.username },
+    content: m.content || '',
+    createdTimestamp: m.timestamp ? Date.parse(m.timestamp) : 0,
+    reference: m.referenced_message ? { messageId: m.referenced_message.id } : null,
+    attachments: new Map((m.attachments || []).map((a) => [a.id, { ...a, name: a.filename }])),
+    embeds: m.embeds || [],
+    mentions: {
+      users: new Map(
+        (m.mentions || []).map((u) => [u.id, { id: u.id, globalName: u.global_name || u.username, username: u.username }])
+      ),
+      members: new Map(),
+    },
+  };
+}
+
+// Pure: rendered friction window from per-channel REST message arrays.
+export function renderFrictionWindow(channels, { selfId = null, selfName = null } = {}) {
+  const parts = [];
+  let total = 0;
+  let count = 0;
+  // Seed the self entry so <@botId> in someone's message renders as @Name.
+  const mentionNames = new Map(selfId ? [[selfId, selfName || 'you']] : []);
+  for (const { name, messages } of channels) {
+    if (!messages?.length || count >= FRICTION_MAX_MESSAGES) break;
+    const text = formatTranscript(
+      messages.map(restMessageToTranscript).filter((m) => m.createdTimestamp > 0),
+      { maxChars: FRICTION_MSG_CHARS, selfId, mentionNames }
+    );
+    if (total + text.length > FRICTION_WINDOW_CHARS && parts.length) break;
+    parts.push(`# ${name}\n${text}`);
+    total += text.length;
+    count += messages.length;
+  }
+  return parts.join('\n\n');
+}
+
+// Host-side fetch: recent messages per visible text channel, since the last dream.
+async function fetchFrictionWindow({ rest, guildId, sinceMs, log }) {
+  const channels = (await rest.get(Routes.guildChannels(guildId))).filter(
+    (c) => c.type === 0 || c.type === 5
+  );
+  const out = [];
+  let count = 0;
+  for (const channel of channels) {
+    if (count >= FRICTION_MAX_MESSAGES) break;
+    try {
+      const qs = new URLSearchParams({ limit: '100' }); // URLSearchParams — plain objects are silently ignored
+      const messages = await rest.get(`${Routes.channelMessages(channel.id)}?${qs}`);
+      const recent = messages
+        .filter((m) => m.timestamp && Date.parse(m.timestamp) > sinceMs)
+        .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+      if (!recent.length) continue;
+      out.push({ name: channel.name, messages: recent });
+      count += recent.length;
+    } catch (err) {
+      log.warn({ err: err.message, channel: channel.name }, 'dream: friction window fetch failed');
+    }
+  }
+  // Keep the most recent channels when the cap was hit.
+  if (count > FRICTION_MAX_MESSAGES) {
+    let remaining = FRICTION_MAX_MESSAGES;
+    for (let i = out.length - 1; i >= 0 && remaining > 0; i--) {
+      const keep = out[i].messages.slice(-remaining);
+      if (keep.length) {
+        out[i] = { name: out[i].name, messages: keep };
+        remaining -= keep.length;
+      } else out.splice(i, 1);
+    }
+  }
+  return { channels: out };
+}
+
+// qwen3-style models may emit hidden reasoning before the JSON — strip it.
 export function parseDreamOps(text) {
   const cleaned = String(text || '')
-    .replace(/<think>[\s\S]*?<\/think>/gi, '')
-    .replace(/<think>[\s\S]*$/i, '');
+    .replace(/<think[\s\S]*?<\/think>/gi, '')
+    .replace(/<think[\s\S]*$/i, '');
   const match = cleaned.match(/\{[\s\S]*\}/);
   if (!match) return [];
   try {
@@ -133,8 +362,12 @@ export function parseDreamOps(text) {
   }
 }
 
-export function applyDreamOps({ store, ops }) {
-  const stats = { merge: 0, delete: 0, promote: 0, decay: 0, invalid: 0 };
+// Apply ops in one transaction. `allowedTypes` keeps each model call's op menu
+// honest (librarian and retro have disjoint menus); ops outside it count invalid.
+// `maxContentChars` (when set) refuses over-length retro writes — never truncates.
+export function applyDreamOps({ store, ops, allowedTypes = null, maxContentChars = 0 }) {
+  const stats = { write: 0, merge: 0, delete: 0, promote: 0, decay: 0, compress: 0, invalid: 0 };
+  const allowed = allowedTypes ? new Set(allowedTypes) : null;
   const idsOf = (op) => {
     const raw = Array.isArray(op.ids) ? op.ids : op.id != null ? [op.id] : [];
     return raw.map(Number).filter((n) => Number.isSafeInteger(n) && n > 0);
@@ -142,6 +375,10 @@ export function applyDreamOps({ store, ops }) {
 
   store.transaction(() => {
     for (const op of Array.isArray(ops) ? ops : []) {
+      if (allowed && !allowed.has(op?.type)) {
+        stats.invalid++;
+        continue;
+      }
       try {
         switch (op?.type) {
           case 'merge': {
@@ -168,6 +405,30 @@ export function applyDreamOps({ store, ops }) {
             let n = 0;
             for (const id of idsOf(op)) if (store.decayMemory(id)) n++;
             stats.decay += n;
+            break;
+          }
+          case 'compress': {
+            const ids = idsOf(op);
+            if (ids.length === 1 && typeof op.content === 'string' && op.content.trim()) {
+              store.updateMemory(ids[0], { content: op.content });
+              stats.compress++;
+            } else stats.invalid++;
+            break;
+          }
+          case 'write': {
+            const content = typeof op.content === 'string' ? op.content.trim() : '';
+            if (maxContentChars && content.length > maxContentChars) {
+              stats.invalid++;
+              break;
+            }
+            store.writeMemory({
+              scope: op.scope,
+              user_id: op.scope === 'user' ? (op.user_ids || [])[0] || null : null,
+              content,
+              source: 'dream',
+              user_ids: op.user_ids,
+            });
+            stats.write++;
             break;
           }
           default:
