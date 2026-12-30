@@ -56,7 +56,7 @@ The model sees these tools each generation:
 
 | tool | what it does |
 |---|---|
-| `search_messages` | without `channel_id`: **guild-wide** Discord search, 25/page with `page` pagination + `total_results`; with `channel_id`: scans that channel's last 100 messages. Both accept `author_id` and `before`/`after` time bounds |
+| `search_messages` | keyword search over the bot's local message cache (FTS5, every message it can see), 20/page with `page` pagination; accepts `channel_id`, `author_id` and `before`/`after` time bounds |
 | `read_channel` | read recent messages of any channel the bot can see |
 | `get_message` | fetch ONE message in full: untruncated text, attachment URLs/types, embeds, custom emoji ids (for vision) |
 | `look_at_image` | run the vision model on an image URL and get a description |
@@ -94,6 +94,7 @@ the dreamer keeps them fresh (and describes new emojis with vision).
 | `npm run dry` | same, with `DRY_RUN=1` (no messages are sent) |
 | `npm run dream` | force a memory-consolidation dream now, print stats (no gateway connection needed) |
 | `npm run backfill` | (re)embed every memory missing a vector or changed since — run while the bot is down |
+| `npm run backfill-messages` | backfill the local message cache from Discord history (creates its tables) — run once at deploy while the bot is down |
 | `npm test` | unit tests (no network, no tokens needed) |
 
 ## Configuration reference (`config.json`)
@@ -150,9 +151,9 @@ sqlite3 data/bot.sqlite "SELECT started_at, stats_json FROM dream_log ORDER BY i
 
 ## Notes & known limits
 
-- `search_messages` guild mode uses Discord's search endpoint (25/page, paginated); the
-  per-channel mode scans the last 100 messages in-process. Semantic (embedding) search
-  is a possible upgrade for the channel mode.
+- `search_messages` searches the local message cache (FTS5 keyword index over every
+  message the bot can see; `npm run backfill-messages` populates it). Per-message
+  embeddings are deliberately out — ~2M messages × 512-dim ≈ 4GB of vectors.
 - `get_user` asks for status on demand via REST (`with_presences`); Discord only
   includes it when the application has the Presence intent toggle granted,
   otherwise the field is `unknown`.

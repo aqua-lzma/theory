@@ -9,6 +9,7 @@
     "dry": "DRY_RUN=1 node src/index.js",
     "dream": "node scripts/dream-now.js",
     "backfill": "node scripts/embed-backfill.js",
+    "backfill-messages": "node scripts/message-backfill.js",
     "test": "node --test test/"
   },
   "engines": {

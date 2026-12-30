@@ -35,7 +35,7 @@ function snowflakeToIso(sf) {
 }
 
 export function createDiscordTools(ctx) {
-  const { client, config, llm, current } = ctx;
+  const { client, config, llm, store, current } = ctx;
 
   async function resolveChannel(channelId) {
     if (!channelId) return current.channel;
@@ -53,64 +53,45 @@ export function createDiscordTools(ctx) {
     {
       name: 'search_messages',
       description:
-        'Search messages. Without channel_id: searches the WHOLE GUILD via Discord search — 25 results per page (paginate with page; the response includes total_results). With channel_id: scans that channel\'s last 100 messages instead. Both accept author_id and time bounds (before/after as ISO date or message id).',
+        'Search the message history (local cache of every message) by keywords — all words must appear. Accepts channel_id, author_id and time bounds (before/after as ISO date or message id). Newest first; paginate with page (20 per page).',
       parameters: {
         type: 'object',
         properties: {
-          query: { type: 'string', description: 'Text to look for.' },
-          channel_id: { type: 'string', description: 'Restrict to one channel (scans its last 100 messages).' },
+          query: { type: 'string', description: 'Keywords to look for.' },
+          channel_id: { type: 'string', description: 'Restrict to one channel.' },
           author_id: { type: 'string', description: 'Only messages from this user id.' },
           before: { type: 'string', description: 'Only messages before this — ISO date or message id.' },
           after: { type: 'string', description: 'Only messages after this — ISO date or message id.' },
-          limit: { type: 'integer', description: 'Max results (default 10, max 25).' },
-          page: { type: 'integer', description: 'Guild search: 0-based page of 25 results.' },
+          limit: { type: 'integer', description: 'Max results (default 10, max 20).' },
+          page: { type: 'integer', description: '0-based page of 20 results.' },
         },
         required: ['query'],
       },
       handler: async ({ query, channel_id, author_id, before, after, limit = 10, page = 0 }) => {
         if (!query || !query.trim()) throw new Error('query is required');
-
-        if (channel_id) {
-          // per-channel: scan the last 100 messages in-process
-          const channel = await resolveChannel(channel_id);
-          const fetched = await fetchHistory(channel, { limit: 100 });
-          const needle = query.toLowerCase();
-          let hits = [...fetched.values()].filter((m) => (m.content || '').toLowerCase().includes(needle));
-          if (author_id) hits = hits.filter((m) => m.author.id === String(author_id));
-          const b = dateOrSnowflakeToSnowflake(before);
-          if (b) hits = hits.filter((m) => m.id < b);
-          const a = dateOrSnowflakeToSnowflake(after);
-          if (a) hits = hits.filter((m) => m.id > a);
-          hits.sort((x, y) => y.createdTimestamp - x.createdTimestamp);
-          hits = hits.slice(0, Math.min(Math.max(limit, 1), 25));
-          return { mode: 'channel-scan', count: hits.length, results: hits.map(compactMessage) };
-        }
-
-        // guild-wide: Discord search endpoint (25 per page)
-        const guild = current.guild;
-        const params = new URLSearchParams({ content: query });
-        if (author_id) params.set('author_id', String(author_id));
-        const b = dateOrSnowflakeToSnowflake(before);
-        if (b) params.set('before', snowflakeToIso(b));
-        const a = dateOrSnowflakeToSnowflake(after);
-        if (a) params.set('after', snowflakeToIso(a));
-        params.set('offset', String(Math.max(page, 0) * 25));
-
-        const res = await client.rest.get(`/guilds/${guild.id}/messages/search?${params}`);
-        const flat = (res.messages || []).map((m) => (Array.isArray(m) ? m[0] : m));
+        const rows = store.searchMessages({
+          query,
+          channel_id,
+          author_id,
+          before,
+          after,
+          limit: Math.min(Math.max(limit, 1), 20),
+          offset: Math.max(page, 0) * 20,
+        });
         return {
-          mode: 'guild-search',
-          total_results: res.total_results ?? flat.length,
+          mode: 'cache',
           page: Math.max(page, 0),
-          count: flat.length,
-          results: flat.map((m) => ({
-            id: m.id,
-            channel_id: m.channel_id,
-            author: m.author?.username,
-            author_id: m.author?.id,
-            bot: m.author?.bot,
-            time: m.timestamp,
-            content: (m.content || '').slice(0, 400),
+          count: rows.length,
+          total_results: store.countSearchMessages({ query, channel_id, author_id, before, after }),
+          results: rows.map((r) => ({
+            id: r.id,
+            channel_id: r.channel_id,
+            channel: r.channel_name,
+            author: r.author_name,
+            author_id: r.author_id,
+            time: r.created_at,
+            edited: r.edited_at,
+            content: (r.content || '').slice(0, 400),
           })),
         };
       },

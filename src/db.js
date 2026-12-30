@@ -87,6 +87,25 @@ const MIGRATIONS = [
     vec BLOB NOT NULL,
     updated_at TEXT NOT NULL
   );
+
+  -- Local message cache: the corpus for search_messages (FTS5) and the dream's
+  -- friction window. Backfilled from REST at deploy time, kept current by the
+  -- messageCreate/update/delete listeners. channel_name is denormalized so the
+  -- dreamer can render #channel headers without a gateway client.
+  CREATE TABLE messages (
+    id TEXT PRIMARY KEY,
+    channel_id TEXT NOT NULL,
+    channel_name TEXT,
+    author_id TEXT NOT NULL,
+    author_name TEXT,
+    content TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    edited_at TEXT
+  );
+  CREATE INDEX idx_messages_channel ON messages (channel_id, id);
+  CREATE INDEX idx_messages_author ON messages (author_id);
+  CREATE INDEX idx_messages_created ON messages (created_at);
+  CREATE VIRTUAL TABLE message_fts USING fts5(content, message_id UNINDEXED);
   `,
 ];
 

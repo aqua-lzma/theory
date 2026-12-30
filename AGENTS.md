@@ -83,9 +83,10 @@ consolidation: librarian + retrospective; parse/apply ops are pure). Boot:
   `compress` op; the store's 2000-char slice is only a
   backstop — dream `[ref:*]` reference chunks (1800 chars) must survive it, so
   never lower it below that.
-- **Dream reads a bounded friction window**: the nightly dream fetches recent
-  messages per text channel via REST (≤300 messages, 24k chars total) for the
-  retrospective pass — the only channel reading the dreamer does. Everything else
+- **Dream reads a bounded friction window**: the nightly dream reads recent cached
+  messages since its last run from the local message cache (≤300 messages, 24k
+  chars total) for the retrospective pass — the only channel reading the dreamer
+  does, and the only one via the cache rather than REST. Everything else
   it sees comes from the store: changed memories, the rotating curate slice
   (guild → channel → user), over-long rows, and the world diff.
 - **Embeddings are candidates, not truth** (src/memory/embed.js): user tags stay
@@ -154,17 +155,18 @@ the store or rebuild it with your operator-side scripts — whichever is faster.
   `dateOrSnowflakeToSnowflake`, `parseDreamOps`, `applyDreamOps`,
   `buildDreamPrompt`, `nextCurateScope`, `renderFrictionWindow`,
   `restMessageToTranscript`, `cosineSimilarity`, `dedupPairs`,
-  `mergeHybridResults`. Keep new logic
+  `mergeHybridResults`, `mentionsName`, `cacheRowToTranscript`. Keep new logic
   pure where possible and test the pure part.
 - `test/imports.test.js` imports every module (except `index.js`, which runs
   main) to catch syntax/import breakage — add new modules there.
 
 ## Known limits / roadmap
 
-- `search_messages` scans recent history in-process → replace with a cached
-  message table + FTS5 keyword search (per-message embeddings don't fit the VPS —
-  ~2M messages × 512-dim ≈ 4GB of vectors). Memory embeddings already exist
-  (memory_vecs + JS cosine scan; sqlite-vec unnecessary at this scale).
+- `search_messages` reads the local message cache (`messages` + `message_fts`,
+  backfilled by `npm run backfill-messages`, kept current by the listeners) —
+  per-message embeddings remain out on purpose (~2M messages × 512-dim ≈ 4GB of
+  vectors). Memory embeddings already exist (memory_vecs + JS cosine scan;
+  sqlite-vec unnecessary at this scale).
 - Notes/intentions (magic-context style) not yet modeled — would be a new table +
   tools (`note_write/list/dismiss`).
 - Single guild by design; multi-guild = add `guild_id` to memories/users/channel_state.

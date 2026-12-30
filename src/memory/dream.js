@@ -1,5 +1,5 @@
 // Dreaming: periodic consolidation of the memory STORE — the dream reads a bounded
-// friction window (recent channel messages since the last dream, via REST) for its
+// friction window (recent cached messages since the last dream) for its
 // retrospective pass, and diffs world state (channels, emojis) against its
 // reference memories: new/deleted channels become lore, new emojis get vision
 // descriptions. Two single-shot model calls per dream, no tool loop:
@@ -247,51 +247,52 @@ export async function runDream({ config, log, llm, store, embedder = null }) {
     stats.embedded = await syncDirty([...stats.reembed, ...worldWrittenIds]);
 
     // Retrospective: mine the friction window for recurring corrections of the bot.
-    let retro = { skipped: 'no discord token' };
-    if (config.discordToken) {
-      try {
-        const rest = new REST({ version: '10' }).setToken(config.discordToken);
-        const window = await fetchFrictionWindow({
-          rest,
-          guildId: config.guildId,
-          sinceMs,
-          log,
-        });
-        if (window.channels.length) {
-          const self = await rest.get(Routes.user('@me'));
-          const retroRes = await llm.chat({
-            purpose: 'dream-retro',
-            model: config.model.dreamModel || config.model.id,
-            temperature: 0.2,
-            maxTokens: 2000,
-            messages: [
-              { role: 'system', content: RETRO_SYSTEM },
-              {
-                role: 'user',
-                content: buildRetroPrompt({
-                  windowText: renderFrictionWindow(window.channels, { selfId: self.id, selfName: self.username }),
-                  loreLines: store.listLoreContents(50).map(
-                    (m) => `[${m.id}] ${m.scope}: ${m.content.length > 80 ? m.content.slice(0, 80) + '…' : m.content}`
-                  ),
-                  sinceIso: new Date(sinceMs).toISOString(),
+    // The window comes from the local message cache (no REST round-trips); an
+    // empty cache just skips the pass — the message backfill repairs that.
+    let retro = { skipped: 'message cache empty' };
+    try {
+      if (!config.discordToken) throw new Error('no discord token — bot lines cannot be marked');
+      const window = cacheFrictionWindow({ store, sinceMs });
+      const messageCount = window.reduce((n, c) => n + c.messages.length, 0);
+      if (messageCount) {
+        const self = await new REST({ version: '10' }).setToken(config.discordToken).get(Routes.user('@me'));
+        const retroRes = await llm.chat({
+          purpose: 'dream-retro',
+          model: config.model.dreamModel || config.model.id,
+          temperature: 0.2,
+          maxTokens: 2000,
+          messages: [
+            { role: 'system', content: RETRO_SYSTEM },
+            {
+              role: 'user',
+              content: buildRetroPrompt({
+                windowText: renderFrictionWindow(window, {
+                  selfId: self?.id ?? null,
+                  selfName: self?.username ?? null,
+                  map: cacheRowToTranscript,
                 }),
-              },
-            ],
-          });
-          retro = applyDreamOps({
-            store,
-            ops: parseDreamOps(retroRes.choices?.[0]?.message?.content || ''),
-            allowedTypes: ['write', 'delete', 'merge'],
-            maxContentChars: config.memory.maxContentChars,
-          });
-          retro.embedded = await syncDirty(retro);
-        } else {
-          retro = { skipped: 'no messages since last dream' };
-        }
-      } catch (err) {
-        log.warn({ err: err.message }, 'dream: retrospective failed');
-        retro = { skipped: `error: ${err.message}` };
+                loreLines: store.listLoreContents(50).map(
+                  (m) => `[${m.id}] ${m.scope}: ${m.content.length > 80 ? m.content.slice(0, 80) + '…' : m.content}`
+                ),
+                sinceIso: new Date(sinceMs).toISOString(),
+              }),
+            },
+          ],
+        });
+        retro = applyDreamOps({
+          store,
+          ops: parseDreamOps(retroRes.choices?.[0]?.message?.content || ''),
+          allowedTypes: ['write', 'delete', 'merge'],
+          maxContentChars: config.memory.maxContentChars,
+        });
+        retro.embedded = await syncDirty(retro);
+        retro.windowMessages = messageCount;
+      } else {
+        retro = { skipped: 'no messages since last dream' };
       }
+    } catch (err) {
+      log.warn({ err: err.message }, 'dream: retrospective failed');
+      retro = { skipped: `error: ${err.message}` };
     }
 
     const result = { ...stats, curatedScope: curateScope, retro };
@@ -396,8 +397,10 @@ export function restMessageToTranscript(m) {
   };
 }
 
-// Pure: rendered friction window from per-channel REST message arrays.
-export function renderFrictionWindow(channels, { selfId = null, selfName = null } = {}) {
+// Pure: rendered friction window from per-channel message arrays. `map` turns
+// each message into transcript shape (REST JSON by default; the cache path maps
+// its own rows).
+export function renderFrictionWindow(channels, { selfId = null, selfName = null, map = restMessageToTranscript } = {}) {
   const parts = [];
   let total = 0;
   let count = 0;
@@ -406,7 +409,7 @@ export function renderFrictionWindow(channels, { selfId = null, selfName = null 
   for (const { name, messages } of channels) {
     if (!messages?.length || count >= FRICTION_MAX_MESSAGES) break;
     const text = formatTranscript(
-      messages.map(restMessageToTranscript).filter((m) => m.createdTimestamp > 0),
+      messages.map(map).filter((m) => m.createdTimestamp > 0),
       { maxChars: FRICTION_MSG_CHARS, selfId, mentionNames }
     );
     if (total + text.length > FRICTION_WINDOW_CHARS && parts.length) break;
@@ -417,40 +420,37 @@ export function renderFrictionWindow(channels, { selfId = null, selfName = null 
   return parts.join('\n\n');
 }
 
-// Host-side fetch: recent messages per visible text channel, since the last dream.
-async function fetchFrictionWindow({ rest, guildId, sinceMs, log }) {
-  const channels = (await rest.get(Routes.guildChannels(guildId))).filter(
-    (c) => c.type === 0 || c.type === 5
-  );
-  const out = [];
-  let count = 0;
-  for (const channel of channels) {
-    if (count >= FRICTION_MAX_MESSAGES) break;
-    try {
-      const qs = new URLSearchParams({ limit: '100' }); // URLSearchParams — plain objects are silently ignored
-      const messages = await rest.get(`${Routes.channelMessages(channel.id)}?${qs}`);
-      const recent = messages
-        .filter((m) => m.timestamp && Date.parse(m.timestamp) > sinceMs)
-        .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
-      if (!recent.length) continue;
-      out.push({ name: channel.name, messages: recent });
-      count += recent.length;
-    } catch (err) {
-      log.warn({ err: err.message, channel: channel.name }, 'dream: friction window fetch failed');
-    }
+// Friction window from the local message cache (kept current by the listeners,
+// backfilled at deploy time) — no REST round-trips. Takes the NEWEST
+// FRICTION_MAX_MESSAGES and groups them by channel, chronologically within each.
+export function cacheFrictionWindow({ store, sinceMs }) {
+  // NEWEST first from the store: the cap keeps the freshest traffic, and grouping
+  // in this order puts the most recently active channel first. Then each channel's
+  // messages are reversed into chronological order for the transcript.
+  const rows = store.messagesSince(new Date(sinceMs).toISOString(), FRICTION_MAX_MESSAGES);
+  const byChannel = new Map();
+  for (const r of rows) {
+    const key = `${r.channel_id}`;
+    if (!byChannel.has(key)) byChannel.set(key, { name: r.channel_name || r.channel_id, messages: [] });
+    byChannel.get(key).messages.push(r);
   }
-  // Keep the most recent channels when the cap was hit.
-  if (count > FRICTION_MAX_MESSAGES) {
-    let remaining = FRICTION_MAX_MESSAGES;
-    for (let i = out.length - 1; i >= 0 && remaining > 0; i--) {
-      const keep = out[i].messages.slice(-remaining);
-      if (keep.length) {
-        out[i] = { name: out[i].name, messages: keep };
-        remaining -= keep.length;
-      } else out.splice(i, 1);
-    }
-  }
-  return { channels: out };
+  for (const c of byChannel.values()) c.messages.reverse();
+  return [...byChannel.values()];
+}
+
+// Map a cached message row into transcript shape.
+export function cacheRowToTranscript(row) {
+  return {
+    id: row.id,
+    author: { id: row.author_id, username: row.author_name || row.author_id, globalName: row.author_name },
+    member: { displayName: row.author_name || row.author_id },
+    content: row.content || '',
+    createdTimestamp: row.created_at ? Date.parse(row.created_at) : 0,
+    reference: null,
+    attachments: new Map(),
+    embeds: [],
+    mentions: { users: new Map(), members: new Map() },
+  };
 }
 
 // qwen3-style models may emit hidden reasoning before the JSON — strip it.

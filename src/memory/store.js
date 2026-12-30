@@ -105,6 +105,38 @@ export function makeStore(db) {
     // Embeddable pool for the dreamer's dedup + the backfill script.
     listEmbeddable: db.prepare("SELECT * FROM memories WHERE kind != 'reference'"),
     listDirectory: db.prepare('SELECT user_id, username, display_name FROM users WHERE display_name IS NOT NULL'),
+    // --- Message cache (messages + message_fts): the search corpus. ---
+    putMessage: db.prepare(`
+      INSERT OR IGNORE INTO messages (id, channel_id, channel_name, author_id, author_name, content, created_at, edited_at)
+      VALUES (@id, @channel_id, @channel_name, @author_id, @author_name, @content, @created_at, @edited_at)
+    `),
+    putFts: db.prepare('INSERT INTO message_fts (content, message_id) VALUES (?, ?)'),
+    ftsRow: db.prepare('SELECT rowid FROM message_fts WHERE message_id = ?'),
+    deleteFts: db.prepare('DELETE FROM message_fts WHERE message_id = ?'),
+    updateMessageRow: db.prepare('UPDATE messages SET content = @content, edited_at = @edited_at WHERE id = @id'),
+    deleteMessage: db.prepare('DELETE FROM messages WHERE id = ?'),
+    countMessages: db.prepare('SELECT COUNT(*) AS n FROM messages'),
+    messagesSince: db.prepare(
+      'SELECT id, channel_id, channel_name, author_id, author_name, content, created_at FROM messages WHERE created_at > ? ORDER BY created_at DESC LIMIT ?'
+    ),
+    messageContent: db.prepare('SELECT content FROM messages WHERE id = ?'),
+    ftsCount: db.prepare(`
+      SELECT COUNT(*) AS n FROM message_fts f JOIN messages m ON m.id = f.message_id
+      WHERE message_fts MATCH @match
+        AND (@channel_id IS NULL OR m.channel_id = @channel_id)
+        AND (@author_id IS NULL OR m.author_id = @author_id)
+        AND (@after IS NULL OR m.created_at >= @after)
+        AND (@before IS NULL OR m.created_at <= @before)
+    `),
+    ftsSearch: db.prepare(`
+      SELECT m.* FROM message_fts f JOIN messages m ON m.id = f.message_id
+      WHERE message_fts MATCH @match
+        AND (@channel_id IS NULL OR m.channel_id = @channel_id)
+        AND (@author_id IS NULL OR m.author_id = @author_id)
+        AND (@after IS NULL OR m.created_at >= @after)
+        AND (@before IS NULL OR m.created_at <= @before)
+      ORDER BY m.created_at DESC LIMIT @limit OFFSET @offset
+    `),
   };
 
   function writeMemory({ scope, user_id = null, channel_id = null, kind = 'fact', content, source = 'model', pinned = 0, user_ids = [] }) {
@@ -385,6 +417,106 @@ export function makeStore(db) {
     return stmt.countVecs.get().n;
   }
 
+  // --- Message cache: search corpus for the tools + the dream's friction window.
+
+  // Upsert semantics: a re-put of an existing id with new content updates it (and
+  // re-indexes) — so a backfill re-run can repair edits made while the bot was
+  // down. First sight of an id inserts; same content is a no-op.
+  function putMessage({ id, channel_id, channel_name = null, author_id, author_name = null, content = '', created_at, edited_at = null }) {
+    id = String(id);
+    content = String(content || '');
+    db.transaction(() => {
+      const existing = stmt.messageContent.get(id);
+      if (existing) {
+        if (existing.content !== content) {
+          stmt.updateMessageRow.run({ id, content, edited_at: nowIso() });
+          stmt.deleteFts.run(id);
+          stmt.putFts.run(content, id);
+        }
+        return;
+      }
+      stmt.putMessage.run({ id, channel_id, channel_name, author_id, author_name, content, created_at, edited_at });
+      stmt.putFts.run(content, id);
+    })();
+  }
+
+  // Batch insert for the backfill: one transaction, many rows.
+  function putMessages(rows) {
+    db.transaction(() => {
+      for (const r of rows) putMessage(r);
+    })();
+  }
+
+  function updateMessage(id, content) {
+    id = String(id);
+    content = String(content || '');
+    db.transaction(() => {
+      // Only rows we actually have — an edit of an uncached id must not create
+      // an orphan fts row invisible to search.
+      const res = stmt.updateMessageRow.run({ id, content, edited_at: nowIso() });
+      if (res.changes === 0) return;
+      stmt.deleteFts.run(id);
+      stmt.putFts.run(content, id);
+    })();
+  }
+
+  function deleteMessage(id) {
+    db.transaction(() => {
+      stmt.deleteFts.run(String(id));
+      stmt.deleteMessage.run(String(id));
+    })();
+  }
+
+  function messageCount() {
+    return stmt.countMessages.get().n;
+  }
+
+  // Friction-window source: cached messages after a time — NEWEST first, capped;
+  // callers reverse for per-channel chronological rendering.
+  function messagesSince(iso, limit) {
+    return stmt.messagesSince.all(iso, limit);
+  }
+
+  // FTS5 keyword search over the cache. `query` is free text — split into tokens
+  // (FTS5 chars only) and joined as implicit ANDs; anything else would be parsed
+  // as FTS5 syntax. before/after accept ISO dates or message ids.
+  function ftsParams({ query, channel_id, author_id, before, after, limit, offset }) {
+    const tokens = String(query)
+      .split(/\s+/)
+      .map((t) => t.replace(/[^\p{L}\p{N}_]/gu, ''))
+      .filter(Boolean);
+    const iso = (v) => {
+      if (!v) return null;
+      if (/^\d{15,21}$/.test(v)) return new Date(Number((BigInt(v) >> 22n) + 1420070400000n)).toISOString();
+      const t = Date.parse(v);
+      return Number.isFinite(t) ? new Date(t).toISOString() : null;
+    };
+    return {
+      match: tokens.map((t) => `"${t}"`).join(' '),
+      channel_id: channel_id ? String(channel_id) : null,
+      author_id: author_id ? String(author_id) : null,
+      before: iso(before),
+      after: iso(after),
+      limit: Math.min(Math.max(limit, 1), 50),
+      offset: Math.max(offset, 0),
+    };
+  }
+
+  function searchMessages({ query, channel_id = null, author_id = null, before = null, after = null, limit = 10, offset = 0 } = {}) {
+    if (!query || !query.trim()) throw new Error('query is required');
+    const params = ftsParams({ query, channel_id, author_id, before, after, limit, offset });
+    if (!params.match) return [];
+    return stmt.ftsSearch.all(params);
+  }
+
+  // Total hits for the same query (pagination aid for the tool).
+  function countSearchMessages({ query, channel_id = null, author_id = null, before = null, after = null } = {}) {
+    if (!query || !query.trim()) return 0;
+    const params = ftsParams({ query, channel_id, author_id, before, after, limit: 1, offset: 0 });
+    if (!params.match) return 0;
+    return stmt.ftsCount.get(params).n;
+  }
+
   function updateMemory(id, patch = {}) {
     const sets = [];
     const params = { id, now: nowIso() };
@@ -458,6 +590,14 @@ export function makeStore(db) {
     vecCount,
     listEmbeddable: () => attachTags(stmt.listEmbeddable.all()),
     listDirectory: () => stmt.listDirectory.all(),
+    putMessage,
+    putMessages,
+    updateMessage,
+    deleteMessage,
+    messageCount,
+    messagesSince,
+    searchMessages,
+    countSearchMessages,
 
     // Union tags into a memory (used by the dream's tag-repair op): existing tags
     // survive, names filled from the member directory.

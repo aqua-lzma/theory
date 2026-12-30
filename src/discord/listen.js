@@ -1,11 +1,30 @@
-// messageCreate listener: tracks users + channel activity, detects @mentions in
-// allowed channels, enqueues generation jobs. Any error here must not crash the bot.
+// messageCreate/update/delete listeners: cache every message (the search corpus
+// + the dream's friction window), track users + channel activity, detect
+// @mentions in allowed channels, enqueue generation jobs. Any error here must not
+// crash the bot.
 import { Events } from 'discord.js';
 
 export function attachListeners({ client, config, log, store, enqueue }) {
   client.on(Events.MessageCreate, async (msg) => {
     try {
-      if (msg.author.bot) return;
+      // Cache first — bot messages too (they are search + friction-window context).
+      if (msg.guild) {
+        try {
+          store.putMessage({
+            id: msg.id,
+            channel_id: msg.channelId,
+            channel_name: msg.channel?.name ?? null,
+            author_id: msg.author?.id,
+            author_name: msg.member?.displayName || msg.author?.globalName || msg.author?.username || null,
+            content: msg.content || '',
+            created_at: new Date(msg.createdTimestamp).toISOString(),
+          });
+        } catch (err) {
+          log.warn({ err: err.message }, 'message cache insert failed');
+        }
+      }
+
+      if (msg.author?.bot) return;
       if (!msg.guild) return; // guild-only POC
 
       store.upsertUser({
@@ -38,6 +57,24 @@ export function attachListeners({ client, config, log, store, enqueue }) {
       enqueue({ channel: msg.channel, trigger: 'mention', triggerMessage: msg, via });
     } catch (err) {
       log.error({ err }, 'message handler failed');
+    }
+  });
+
+  client.on(Events.MessageUpdate, (msg) => {
+    try {
+      if (!msg.guild || msg.content === undefined || msg.content === null) return;
+      store.updateMessage(msg.id, msg.content);
+    } catch (err) {
+      log.warn({ err: err.message }, 'message cache update failed');
+    }
+  });
+
+  client.on(Events.MessageDelete, (msg) => {
+    try {
+      if (!msg.guild || !msg.id) return;
+      store.deleteMessage(msg.id);
+    } catch (err) {
+      log.warn({ err: err.message }, 'message cache delete failed');
     }
   });
 }
