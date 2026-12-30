@@ -3,7 +3,12 @@
 // floor, and disabled channels.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { proactiveChance, resolveProactiveChannel, createProactive } from '../src/triggers/proactive.js';
+import {
+  proactiveChance,
+  resolveProactiveChannel,
+  proactiveChannelEnabled,
+  createProactive,
+} from '../src/triggers/proactive.js';
 
 function fakeStore(init = { n: 0, lastBotAt: null }) {
   const calls = { inits: 0 };
@@ -16,7 +21,7 @@ function fakeStore(init = { n: 0, lastBotAt: null }) {
   };
 }
 
-function harness({ storeInit, rng = () => 0, now = 1_000_000, channels = {} } = {}) {
+function harness({ storeInit, rng = () => 0, now = 1_000_000, channels = { c1: {} } } = {}) {
   const config = {
     proactive: {
       enabled: true,
@@ -122,14 +127,28 @@ test('resetChannel after a real send restarts accrual at p(base)', () => {
   assert.equal(fired[1].messagesSince, 1, 'post-send fire happens at p(base) again');
 });
 
-test('disabled channels never init, never fire', () => {
+test('channels without an entry never init, never fire', () => {
   const store = fakeStore({ n: 50, lastBotAt: null });
   let t = 1_000_000;
-  const configChannels = { bot: { disabled: true } };
+  const configChannels = {}; // no entry for 'bot'
   const { proactive, fired, ch } = harness({ rng: () => 0, now: () => t, channels: configChannels });
   proactive.noteChannelMessage({ channel: ch('bot'), selfId: 'self' });
   assert.equal(fired.length, 0);
   assert.equal(store.calls.inits, 0);
+});
+
+test('the channels map is an allowlist — no entry means no proactive', () => {
+  const p = { baseChancePct: 0.012, maxChancePct: 10, minIntervalMinutes: 120, channels: {} };
+  assert.equal(proactiveChannelEnabled(p, 'c1'), false, 'no entry -> never accrues');
+  assert.equal(proactiveChannelEnabled(p, 'bot'), false);
+  const p2 = {
+    ...p,
+    channels: { gen: {}, bot: { disabled: true }, lit: { baseChancePct: 0.15 } },
+  };
+  assert.equal(proactiveChannelEnabled(p2, 'gen'), true, 'empty entry = opt in at global curve');
+  assert.equal(proactiveChannelEnabled(p2, 'bot'), false, 'explicit disabled');
+  assert.equal(proactiveChannelEnabled(p2, 'lit'), true);
+  assert.equal(proactiveChannelEnabled(p2, 'other'), false);
 });
 
 test('per-channel base override changes the curve', () => {
@@ -137,7 +156,7 @@ test('per-channel base override changes the curve', () => {
   const { proactive, fired, ch } = harness({
     rng: () => 0.05, // c1 p(1)=1% -> 0.05 misses; lit p(1)=min(cap10,15)%=10% -> 0.05 hits
     now: () => t,
-    channels: { lit: { baseChancePct: 15 } },
+    channels: { c1: {}, lit: { baseChancePct: 15 } },
   });
   proactive.noteChannelMessage({ channel: ch('c1'), selfId: 'self' }); // n=1, p=1% -> miss
   assert.equal(fired.length, 0);

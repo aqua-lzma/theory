@@ -31,6 +31,14 @@ export function resolveProactiveChannel(p, channelId) {
   };
 }
 
+// Pure: whether a channel accrues proactive chance at all. The channels map is
+// an allowlist — an entry opts the channel in (its fields then act as
+// overrides); no entry or an explicit `disabled: true` means never.
+export function proactiveChannelEnabled(p, channelId) {
+  const entry = p?.channels?.[channelId];
+  return !!entry && !entry.disabled;
+}
+
 export function createProactive({ config, log, store, enqueue, rng = Math.random, now = Date.now }) {
   if (!config.proactive?.enabled) return null;
   const counters = new Map(); // channelId -> { n, lastFireMs, initialized }
@@ -62,11 +70,14 @@ export function createProactive({ config, log, store, enqueue, rng = Math.random
 
   return {
     // Called from listen.js for every human guild message in an allowed channel
-    // that was not itself a mention/reply trigger.
+    // that was not itself a mention/reply trigger. The channels map is also the
+    // proactive allowlist: a channel accrues chance only if it has an entry
+    // there (globals supply defaults; absence = no proactive in that channel).
     noteChannelMessage({ channel, selfId }) {
       const channelId = channel.id;
+      const entry = config.proactive?.channels?.[channelId];
+      if (!entry || entry.disabled) return;
       const cfg = resolveProactiveChannel(config.proactive, channelId);
-      if (cfg.disabled) return;
       const st = initFromCache(channelId, selfId);
       st.n += 1;
 

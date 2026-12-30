@@ -54,7 +54,7 @@ Boot: `src/index.js`.
 | `src/llm/tools/discord.js` | search (guild+channel), read_channel, get_message, look_at_image, get_user, react | new Discord capability |
 | `src/llm/tools/memory.js` | memory_write/search/list/update/delete/link | new memory capability |
 | `src/discord/listen.js` | messageCreate: tracking + cache write + mention/reply trigger + proactive accrual roll | trigger rules |
-| `src/triggers/proactive.js` | message-count-driven proactive: rising chance `min(cap, base·n)` per message since the bot's last; counter resets on send | proactive cadence/curve |
+| `src/triggers/proactive.js` | message-count-driven proactive: rising chance `min(cap, base·n)` per message since the bot's last; counter resets on send; `channels` map is the proactive allowlist | proactive cadence/curve |
 | `src/discord/commands.js` | slash commands: boot-time registry wipe + /flush-channel | command surface |
 | `src/discord/transcript.js` | transcript formatting (pure fn exported) | transcript format |
 | `src/discord/send.js` | chunking, delay, DRY_RUN (chunkMessage pure) | delivery behavior |

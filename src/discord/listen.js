@@ -35,7 +35,9 @@ export function attachListeners({ client, config, log, store, enqueue, proactive
       });
       store.touchChannelHuman(msg.channelId);
 
-      // Empty allowed list = every channel the bot can see.
+      // Gate: empty allowed list = every channel the bot can see. Outside the
+      // gate nothing triggers (mentions, replies, proactive) — messages are
+      // still cached above for search + friction-window context.
       const allowAll = config.channels.allowed.length === 0;
       if (!allowAll && !config.channels.allowed.includes(msg.channelId)) return;
 
