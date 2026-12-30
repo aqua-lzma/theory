@@ -22,23 +22,23 @@ test('parseDreamOps extracts the ops object from noisy model output', () => {
 
 test('findUntaggedMentions spots named-but-untagged rows, skips tagged and substring hits', () => {
   const directory = [
-    { user_id: '111', display_name: 'aqua' },
+    { user_id: '111', display_name: 'alice' },
     { user_id: '222', display_name: 'Bo' }, // too short — ignored
-    { user_id: '333', display_name: 'Kshat' },
+    { user_id: '333', display_name: 'Kate' },
   ];
   const rows = [
-    { id: 1, content: 'aqua runs the game night', users: [] }, // untagged mention -> hit
-    { id: 2, content: 'aqua likes tea', users: ['111'] }, // already tagged -> skip
-    { id: 3, content: 'aquarium hobby grows', users: [] }, // substring inside a word -> skip
-    { id: 4, content: 'Kshat owes aqua a game', users: [] }, // first boundary hit wins (Kshat)
+    { id: 1, content: 'alice runs the game night', users: [] }, // untagged mention -> hit
+    { id: 2, content: 'alice likes tea', users: ['111'] }, // already tagged -> skip
+    { id: 3, content: 'alicebet hobby grows', users: [] }, // substring inside a word -> skip
+    { id: 4, content: 'Kate owes alice a game', users: [] }, // first boundary hit wins (Kate)
     { id: 5, content: 'nothing here', users: [] }, // no mention
   ];
   const found = findUntaggedMentions(rows, directory);
   assert.deepEqual(
     found.map((f) => [f.id, f.userId, f.name]),
     [
-      [1, '111', 'aqua'],
-      [4, '333', 'Kshat'],
+      [1, '111', 'alice'],
+      [4, '333', 'Kate'],
     ]
   );
   assert.deepEqual(findUntaggedMentions([], directory), []);
@@ -46,11 +46,11 @@ test('findUntaggedMentions spots named-but-untagged rows, skips tagged and subst
 
 test('applyDreamOps tag op unions tags, verifies content + suggestion list', () => {
   const store = makeStore(openDb(':memory:'));
-  const id = store.writeMemory({ scope: 'guild', content: 'Kshat runs the game night', user_ids: ['1111111111111111111'] });
+  const id = store.writeMemory({ scope: 'guild', content: 'Kate runs the game night', user_ids: ['1111111111111111111'] });
   const other = store.writeMemory({ scope: 'guild', content: 'nothing here' });
 
   // directory entries so the store can resolve display names
-  store.upsertUser({ user_id: '3333333333333333333', username: 'kshat', display_name: 'Kshat', avatar_url: null });
+  store.upsertUser({ user_id: '3333333333333333333', username: 'kate', display_name: 'Kate', avatar_url: null });
   store.upsertUser({ user_id: '4444444444444444444', username: 'unrelated', display_name: 'Unrelated', avatar_url: null });
 
   const stats = applyDreamOps({
@@ -84,7 +84,7 @@ test('buildDreamPrompt renders duplicate pairs and tag repair sections', () => {
     curateLines: [],
     longLines: [],
     dupPairs: ['[7] likes tea\n  ↔ [9] really likes tea (similarity 0.98)'],
-    tagRepairs: ['[7] mentions aqua (111) not tagged :: aqua runs the game night'],
+    tagRepairs: ['[7] mentions alice (111) not tagged :: alice runs the game night'],
     sinceIso: '2026-01-01T00:00:00.000Z',
     storeStats: { total: 2, guild: 2, channel: 0, user: 0 },
     caps: { guild: 100, channel: 100, user: 100 },
@@ -92,7 +92,7 @@ test('buildDreamPrompt renders duplicate pairs and tag repair sections', () => {
   assert.match(prompt, /== DUPLICATE PAIRS ==/);
   assert.match(prompt, /↔ \[9\]/);
   assert.match(prompt, /== TAG REPAIR ==/);
-  assert.match(prompt, /mentions aqua \(111\) not tagged/);
+  assert.match(prompt, /mentions alice \(111\) not tagged/);
 
   const bare = buildDreamPrompt({
     memories: [],
@@ -161,7 +161,7 @@ test('applyDreamOps honors allowedTypes, compress and write ops', () => {
   stats = applyDreamOps({
     store,
     ops: [
-      { type: 'write', scope: 'user', content: 'prefers short answers', user_ids: ['1461518240147570814'] },
+      { type: 'write', scope: 'user', content: 'prefers short answers', user_ids: ['2222222222222222222'] },
       { type: 'write', scope: 'guild', content: 'y'.repeat(1001) },
       { type: 'promote', ids: [1] },
     ],
@@ -173,7 +173,7 @@ test('applyDreamOps honors allowedTypes, compress and write ops', () => {
   const written = store.listCurateCandidates('user', 10).find((m) => m.content === 'prefers short answers');
   assert.ok(written, 'user-scope write must land');
   assert.equal(written.source, 'dream');
-  assert.equal(written.user_id, '1461518240147570814', 'user-scope write must name the person');
+  assert.equal(written.user_id, '2222222222222222222', 'user-scope write must name the person');
   assert.ok(stats.reembed.includes(written.id), 'write marks the new row for embedding');
 });
 
@@ -197,13 +197,13 @@ test('applyDreamOps tracks dirty vectors: merge re-embeds the survivor only', ()
 
 test('buildRetroPrompt renders the friction window and existing lore', () => {
   const prompt = buildRetroPrompt({
-    windowText: '# general\n[12:00] aqua (1): stop doing that',
+    windowText: '# general\n[12:00] alice (1): stop doing that',
     loreLines: ['[9] guild: likes cheap ramen'],
     sinceIso: '2026-01-01T00:00:00.000Z',
   });
   assert.match(prompt, /== FRICTION WINDOW/);
   assert.match(prompt, /# general/);
-  assert.match(prompt, /\[12:00\] aqua \(1\): stop doing that/);
+  assert.match(prompt, /\[12:00\] alice \(1\): stop doing that/);
   assert.match(prompt, /== EXISTING LORE ==/);
   assert.match(prompt, /\{"ops":\[\]\} is a valid answer/);
 });
@@ -211,21 +211,21 @@ test('buildRetroPrompt renders the friction window and existing lore', () => {
 test('restMessageToTranscript maps REST JSON into transcript shape', () => {
   const m = restMessageToTranscript({
     id: 'm1',
-    author: { id: '99', username: 'TheoryBot', global_name: 'Theory-chan', bot: true },
+    author: { id: '99', username: 'TheoryBot', global_name: 'Theory', bot: true },
     member: { nick: 'Theory' },
-    content: 'hi <@1461518240147570814>',
+    content: 'hi <@2222222222222222222>',
     timestamp: '2026-01-01T12:00:00.000Z',
     referenced_message: { id: 'm0' },
     attachments: [{ id: 'a1', filename: 'cat.png' }],
     embeds: [{ title: 'embed title' }],
-    mentions: [{ id: '1461518240147570814', username: 'aqua', global_name: null }],
+    mentions: [{ id: '2222222222222222222', username: 'alice', global_name: null }],
   });
-  assert.equal(m.author.globalName, 'Theory-chan');
+  assert.equal(m.author.globalName, 'Theory');
   assert.equal(m.member.displayName, 'Theory');
   assert.equal(m.createdTimestamp, Date.parse('2026-01-01T12:00:00.000Z'));
   assert.equal(m.reference.messageId, 'm0');
   assert.equal([...m.attachments.values()][0].name, 'cat.png');
-  assert.equal([...m.mentions.users.values()][0].globalName, 'aqua');
+  assert.equal([...m.mentions.users.values()][0].globalName, 'alice');
 });
 
 test('renderFrictionWindow renders per-channel sections and tags the bot', () => {
@@ -242,7 +242,7 @@ test('renderFrictionWindow renders per-channel sections and tags the bot', () =>
         name: 'general',
         messages: [
           mk('m1', '99', 'hello there', '2026-01-01T12:00:00.000Z', { member: { nick: 'Theory' } }),
-          mk('m2', '1461518240147570814', 'stop it <@99>', '2026-01-01T12:01:00.000Z'),
+          mk('m2', '2222222222222222222', 'stop it <@99>', '2026-01-01T12:01:00.000Z'),
         ],
       },
       { name: 'empty', messages: [] },
@@ -252,7 +252,7 @@ test('renderFrictionWindow renders per-channel sections and tags the bot', () =>
   assert.match(text, /# general/);
   assert.match(text, /\[bot,you\]/, 'bot messages carry the you tag');
   assert.match(text, /@Theory/, 'mention target resolves through the bot member nick');
-  assert.match(text, /u1461518240147570814 \(1461518240147570814\)/, 'human author lines carry name + id');
+  assert.match(text, /u2222222222222222222 \(2222222222222222222\)/, 'human author lines carry name + id');
   assert.doesNotMatch(text, /# empty/);
   assert.equal(
     renderFrictionWindow([], { selfId: '99' }),

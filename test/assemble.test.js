@@ -16,8 +16,8 @@ function freshStore() {
 test('tagged memories are presence-gated; untagged always surface', () => {
   const store = freshStore();
   store.writeMemory({ scope: 'guild', content: 'untagged server lore' });
-  store.writeMemory({ scope: 'guild', content: 'aqua-specific fact', user_ids: ['111111111111111111'] });
-  store.writeMemory({ scope: 'channel', channel_id: 'c1', content: 'channel bit about kshat', user_ids: ['222222222222222222'] });
+  store.writeMemory({ scope: 'guild', content: 'alice-specific fact', user_ids: ['111111111111111111'] });
+  store.writeMemory({ scope: 'channel', channel_id: 'c1', content: 'channel bit about kate', user_ids: ['222222222222222222'] });
 
   const without = assembleMemoryBlock({
     store,
@@ -27,8 +27,8 @@ test('tagged memories are presence-gated; untagged always surface', () => {
     authorNames: new Map(),
   });
   assert.match(without, /untagged server lore/);
-  assert.doesNotMatch(without, /aqua-specific fact/);
-  assert.doesNotMatch(without, /channel bit about kshat/);
+  assert.doesNotMatch(without, /alice-specific fact/);
+  assert.doesNotMatch(without, /channel bit about kate/);
 
   const withAqua = assembleMemoryBlock({
     store,
@@ -36,12 +36,12 @@ test('tagged memories are presence-gated; untagged always surface', () => {
     channelId: 'c1',
     authorIds: ['111111111111111111', '222222222222222222'],
     authorNames: new Map([
-      ['111111111111111111', 'aqua'],
-      ['222222222222222222', 'kshat'],
+      ['111111111111111111', 'alice'],
+      ['222222222222222222', 'kate'],
     ]),
   });
-  assert.match(withAqua, /aqua-specific fact/);
-  assert.match(withAqua, /channel bit about kshat/);
+  assert.match(withAqua, /alice-specific fact/);
+  assert.match(withAqua, /channel bit about kate/);
 });
 
 test('memory lines carry their ids for update/delete reference', () => {
@@ -76,9 +76,9 @@ test('user-scope memories still surface only for their owner', () => {
     config,
     channelId: 'c',
     authorIds: ['111111111111111111'],
-    authorNames: new Map([['111111111111111111', 'aqua']]),
+    authorNames: new Map([['111111111111111111', 'alice']]),
   });
-  assert.match(present, /Person: aqua \(id 111111111111111111\)/);
+  assert.match(present, /Person: alice \(id 111111111111111111\)/);
   assert.match(present, /likes rust/);
 });
 
@@ -143,7 +143,7 @@ test('Related rows are presence-gated like everything else', () => {
     config,
     channelId: 'c',
     authorIds: ['111111111111111111'],
-    authorNames: new Map([['111111111111111111', 'aqua']]),
+    authorNames: new Map([['111111111111111111', 'alice']]),
     relatedRows: [store.getMemory(tagged)],
   });
   assert.match(withAqua, /secret project/);

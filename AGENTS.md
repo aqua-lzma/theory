@@ -170,7 +170,7 @@ the store or rebuild it with your operator-side scripts — whichever is faster.
   per-message embeddings remain out on purpose (~2M messages × 512-dim ≈ 4GB of
   vectors). Memory embeddings already exist (memory_vecs + JS cosine scan;
   sqlite-vec unnecessary at this scale).
-- Notes/intentions (magic-context style) not yet modeled — would be a new table +
-  tools (`note_write/list/dismiss`).
+- Notes/intentions (deferred with conditions, surfacing when they come true) not
+  yet modeled — would be a new table + tools (`note_write/list/dismiss`).
 - Single guild by design; multi-guild = add `guild_id` to memories/users/channel_state.
 - Slash-command admin surface (`/memory list`, `/reload`) not built.

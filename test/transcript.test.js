@@ -115,13 +115,13 @@ test('chunkMessage returns single chunk for short text', () => {
 
 test('resolvePings converts @Name to real mentions, longest first', () => {
   const names = new Map([
-    ['111', 'aqua'],
-    ['222', "aqua's ashes"],
-    ['333', 'Kshat'],
+    ['111', 'alice'],
+    ['222', "alice's ashes"],
+    ['333', 'Kate'],
     ['444', 'everyone'],
   ]);
   assert.equal(
-    resolvePings('hey @Kshat and @aqua, cc @AQUA, ping @aqua\'s ashes please @everyone', names),
+    resolvePings('hey @Kate and @alice, cc @ALICE, ping @alice\'s ashes please @everyone', names),
     'hey <@333> and <@111>, cc <@111>, ping <@222> please @everyone'
   );
   assert.equal(resolvePings('no names @unknown', names), 'no names @unknown');

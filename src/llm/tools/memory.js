@@ -1,5 +1,5 @@
-// Memory tools exposed to the model — the bot's own long-term mind, mirroring the
-// magic-context shape: scoped memories with search, update, delete, list.
+// Memory tools exposed to the model — the bot's own long-term mind: scoped
+// memories with search, update, delete, list.
 import { mergeHybridResults } from '../../memory/embed.js';
 
 export function createMemoryTools(ctx) {

@@ -97,7 +97,7 @@ test('multi-user tags: attach, cascade, merge-union', () => {
   const A = '111111111111111111';
   const B = '222222222222222222';
   const C = '999999999999999999';
-  const id = store.writeMemory({ scope: 'guild', content: 'aqua and kshat run the bot lab', user_ids: [A, B] });
+  const id = store.writeMemory({ scope: 'guild', content: 'alice and kate run the bot lab', user_ids: [A, B] });
   assert.deepEqual(store.getMemory(id).users.sort(), [A, B]);
 
   const plain = store.writeMemory({ scope: 'guild', content: 'untagged lore' });

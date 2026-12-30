@@ -13,10 +13,10 @@ const ISO = (h, m) => `2026-01-01T${String(h).padStart(2, '0')}:${String(m).padS
 
 function seed(store) {
   const rows = [
-    { id: 'm1', channel_id: 'c1', channel_name: 'general', author_id: '1', author_name: 'aqua', content: 'the fermentation tunnel incident', created_at: ISO(10, 0) },
-    { id: 'm2', channel_id: 'c1', channel_name: 'general', author_id: '2', author_name: 'kshat', content: 'no idea what you mean', created_at: ISO(10, 5) },
-    { id: 'm3', channel_id: 'c2', channel_name: 'bot-commands', author_id: '1', author_name: 'aqua', content: 'fermentation again??', created_at: ISO(11, 0) },
-    { id: 'm4', channel_id: 'c2', channel_name: 'bot-commands', author_id: '99', author_name: 'Theory-chan', content: 'sure thing', created_at: ISO(11, 2) },
+    { id: 'm1', channel_id: 'c1', channel_name: 'general', author_id: '1', author_name: 'alice', content: 'the fermentation tunnel incident', created_at: ISO(10, 0) },
+    { id: 'm2', channel_id: 'c1', channel_name: 'general', author_id: '2', author_name: 'kate', content: 'no idea what you mean', created_at: ISO(10, 5) },
+    { id: 'm3', channel_id: 'c2', channel_name: 'bot-commands', author_id: '1', author_name: 'alice', content: 'fermentation again??', created_at: ISO(11, 0) },
+    { id: 'm4', channel_id: 'c2', channel_name: 'bot-commands', author_id: '99', author_name: 'Theory', content: 'sure thing', created_at: ISO(11, 2) },
   ];
   for (const r of rows) store.putMessage(r);
   return rows;
@@ -110,7 +110,7 @@ test('search_messages tool reads the cache with channel/author filters', async (
   assert.equal(res.mode, 'cache');
   assert.equal(res.count, 2);
   assert.equal(res.results[0].channel, 'bot-commands');
-  assert.equal(res.results[0].author, 'aqua');
+  assert.equal(res.results[0].author, 'alice');
 
   const perChannel = await search.handler({ query: 'fermentation', channel_id: 'c1' });
   assert.equal(perChannel.count, 1);
@@ -199,12 +199,12 @@ test('retro friction window renders straight from cache rows', () => {
       { name: 'general', messages: rows.filter((r) => r.channel_id === 'c1') },
       { name: 'bot-commands', messages: rows.filter((r) => r.channel_id === 'c2') },
     ],
-    { selfId: '99', selfName: 'Theory-chan', map: cacheRowToTranscript }
+    { selfId: '99', selfName: 'Theory', map: cacheRowToTranscript }
   );
   assert.match(text, /# general/);
   // formatTimestamp renders local time — pin the content, not the clock
-  assert.match(text, /\] aqua \(1\): the fermentation tunnel incident/);
-  assert.match(text, /\] Theory-chan \(99\) \[you\]: sure thing/);
+  assert.match(text, /\] alice \(1\): the fermentation tunnel incident/);
+  assert.match(text, /\] Theory \(99\) \[you\]: sure thing/);
   // mention rendering is absent for cache rows without mention data — ids stay raw
   assert.doesNotMatch(text, /<@/);
 });
