@@ -120,6 +120,14 @@ consolidation: librarian + retrospective; parse/apply ops are pure). Boot:
   Prompt text lives only in
   `prompts/*.md` (`system-prompt.md` committed; `character.md` and `anchoring.md`
   gitignored) — nothing prompt-shaped belongs in config files.
+- **No SLA — downtime is free.** Backfills (`npm run backfill`,
+  `npm run backfill-messages`) are deploy-time scripts run while the bot is down;
+  never build runtime self-healing/recovery machinery for them, and don't bother
+  with graceful degradation *of the backfill itself* (the bot's runtime fallbacks
+  for missing vectors/empty cache stay, they just don't self-repair).
+- **`node_modules` and `package-lock.json` are disposable.** No lockfile hygiene
+  ceremony: if a fix needs either deleted, delete it and `npm install` again —
+  nobody audits the lockfile.
 - **DRY_RUN**: `sendPersonaMessage` logs instead of sending; keep it the single
   choke point for outgoing text.
 
