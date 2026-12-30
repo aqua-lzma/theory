@@ -1,0 +1,38 @@
+{
+  "model": {
+    "id": "mistralai/mistral-small-2603",
+    "visionModel": "qwen/qwen3.8-27b",
+    "temperature": 0.9,
+    "maxTokens": 800,
+    "dreamModel": "mistralai/mistral-small-2603",
+    "reasoning": "none"
+  },
+  "channels": {
+    "allowed": [],
+    "watched": []
+  },
+  "window": { "messageLimit": 80, "maxMessageChars": 300 },
+  "memory": {
+    "budgetChars": 10000,
+    "guildTop": 10,
+    "channelTop": 10,
+    "perUserTop": 5,
+    "maxContentChars": 1000,
+    "maxGuild": 100,
+    "maxChannel": 100,
+    "maxUser": 100
+  },
+  "tools": { "maxIterations": 6 },
+  "proactive": {
+    "enabled": true,
+    "intervalMinutes": 480,
+    "chance": 0.2,
+    "minHumanMessages": 3,
+    "humanActivityWindowMinutes": 240,
+    "cooldownMinutes": 120,
+    "channelId": ""
+  },
+  "dream": { "enabled": true, "intervalHours": 24 },
+  "send": { "maxChunks": 3, "minDelayMs": 2000, "maxDelayMs": 6000, "typing": true },
+  "dryRun": false
+}

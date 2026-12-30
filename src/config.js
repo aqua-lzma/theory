@@ -1,0 +1,114 @@
+// Loads config.json (repo-safe defaults — no persona, no server ids) and deep-merges
+// the gitignored config.private.json overlay on top (persona, guildId, channels —
+// values that must never be committed or pushed). Env overrides win over both.
+// Everything downstream reads config from here — never read config.json directly.
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+
+const REQUIRED = ['persona.name', 'model.id'];
+
+// Prompt blocks live in prompts/*.md — the system prompt is committed policy;
+// character + anchoring are gitignored (persona-specific) and only exist on the
+// server and the operator's machine.
+function readPrompt(name) {
+  try {
+    return readFileSync(path.join(ROOT, 'prompts', name), 'utf8').trim();
+  } catch {
+    return '';
+  }
+}
+
+function get(obj, dotted) {
+  return dotted.split('.').reduce((acc, key) => (acc == null ? undefined : acc[key]), obj);
+}
+
+function isPlainObject(v) {
+  return v != null && typeof v === 'object' && !Array.isArray(v);
+}
+
+function deepMerge(base, over) {
+  const out = { ...base };
+  for (const [k, v] of Object.entries(over || {})) {
+    out[k] = isPlainObject(v) && isPlainObject(base?.[k]) ? deepMerge(base[k], v) : v;
+  }
+  return out;
+}
+
+export function loadConfig(env = process.env) {
+  const raw = JSON.parse(readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
+
+  const privatePath = path.join(ROOT, 'config.private.json');
+  const hasPrivate = existsSync(privatePath);
+  const config = deepMerge(raw, hasPrivate ? JSON.parse(readFileSync(privatePath, 'utf8')) : {});
+
+  Object.assign(config, {
+    rootDir: ROOT,
+    databasePath: env.DB_PATH || config.databasePath || path.join(ROOT, 'data', 'bot.sqlite'),
+    discordToken: env.DISCORD_TOKEN,
+    openrouterKey: env.OPENROUTER_API_KEY,
+    dryRun: env.DRY_RUN === '1' || env.DRY_RUN === 'true' || config.dryRun === true,
+    logLevel: env.LOG_LEVEL || config.logLevel || 'info',
+  });
+
+  config.window = { messageLimit: 80, maxMessageChars: 300, ...config.window };
+  config.memory = {
+    budgetChars: 10000,
+    guildTop: 10,
+    channelTop: 10,
+    perUserTop: 5,
+    maxContentChars: 1000, // per-memory write limit, enforced by the memory tools (reject, never truncate)
+    maxGuild: 100, // per-scope store caps — the nightly dream prunes over-cap scopes
+    maxChannel: 100,
+    maxUser: 100,
+    ...config.memory,
+  };
+  config.tools = { maxIterations: 6, searchScan: 200, ...config.tools };
+  config.proactive = {
+    enabled: true,
+    intervalMinutes: 480, // tick every 8h...
+    chance: 0.2, // ...and speak on 20% of ticks -> expected ~1 message/40h
+    minHumanMessages: 3,
+    humanActivityWindowMinutes: 240,
+    cooldownMinutes: 120,
+    ...config.proactive,
+  };
+  config.dream = { enabled: true, intervalHours: 24, ...config.dream };
+  config.send = { maxChunks: 3, minDelayMs: 2000, maxDelayMs: 6000, typing: true, ...config.send };
+  config.channels = { allowed: [], watched: [], ...config.channels };
+
+  // Prompt blocks come ONLY from prompts/*.md (AGENTS.md: no legacy fallbacks —
+  // the files are the single home of prompt text). The name comes from the private
+  // overlay; character + anchoring only exist on the server / operator machine.
+  config.persona = {
+    name: config.persona?.name,
+    systemPrompt: readPrompt('system-prompt.md'),
+    character: readPrompt('character.md'),
+    anchoring: readPrompt('anchoring.md'),
+  };
+
+  // Dreaming consolidates the memory store; watched defaults to the allowed channels.
+  if (!Array.isArray(config.channels.watched) || config.channels.watched.length === 0) {
+    config.channels.watched = config.channels.allowed;
+  }
+
+  const missing = REQUIRED.filter((key) => {
+    const value = get(config, key);
+    return value == null || value === '';
+  });
+  if (!config.persona.systemPrompt) missing.push('prompts/system-prompt.md');
+  if (!config.persona.character) missing.push('prompts/character.md');
+  if (missing.length) {
+    const hint = hasPrivate
+      ? 'check config.private.json and the prompts/*.md files'
+      : 'config.private.json (gitignored) not found — create it with persona.name, guildId and channels, plus prompts/character.md and prompts/anchoring.md (see README "Private configuration")';
+    throw new Error(`config is missing required fields: ${missing.join(', ')} — ${hint}`);
+  }
+  // Empty allowed = every channel the bot can see (listen.js treats it as allow-all).
+  if (!Array.isArray(config.channels.allowed)) {
+    throw new Error('config: channels.allowed must be an array of channel ids (empty = all channels)');
+  }
+  return config;
+}

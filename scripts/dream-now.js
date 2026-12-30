@@ -1,0 +1,18 @@
+// One-off: run a dream immediately against the memory store and print the stats.
+// Purely local — no Discord connection needed.
+// Usage: npm run dream
+import 'dotenv/config';
+import { loadConfig } from '../src/config.js';
+import { createLogger } from '../src/logger.js';
+import { openDb } from '../src/db.js';
+import { makeStore } from '../src/memory/store.js';
+import { createLlm } from '../src/llm/client.js';
+import { runDream } from '../src/memory/dream.js';
+
+const log = createLogger(process.env.LOG_LEVEL || 'info');
+const config = loadConfig();
+const store = makeStore(openDb(config.databasePath));
+const llm = createLlm({ config, store, log });
+
+const stats = await runDream({ config, log, llm, store });
+console.log(JSON.stringify(stats, null, 2));
