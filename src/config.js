@@ -87,6 +87,15 @@ export function loadConfig(env = process.env) {
   config.dream = { enabled: true, intervalHours: 24, ...config.dream };
   config.send = { maxChunks: 3, minDelayMs: 2000, maxDelayMs: 6000, typing: true, ...config.send };
   config.channels = { allowed: [], watched: [], ...config.channels };
+  // OpenRouter app attribution: HTTP-Referer (required — it is the app's identity
+  // and where the icon/favicon comes from) + display title. No referer -> no app
+  // page, calls stay unattributed.
+  config.openrouter = {
+    referer: env.OPENROUTER_REFERER ?? null,
+    title: env.OPENROUTER_TITLE ?? 'Theory',
+    visibility: env.OPENROUTER_APP_VISIBILITY ?? null, // 'hidden' on the FIRST request hides the app
+    ...config.openrouter,
+  };
 
   // Prompt blocks come ONLY from prompts/*.md (AGENTS.md: no legacy fallbacks —
   // the files are the single home of prompt text). The name comes from the private

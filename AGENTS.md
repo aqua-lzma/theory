@@ -48,7 +48,7 @@ consolidation: librarian + retrospective; parse/apply ops are pure). Boot:
 | `src/memory/dream.js` | librarian + retrospective over the friction window; curate rotation, compress op, store-cap pruning; op parsing/application | dream behavior |
 | `src/memory/reference.js` | pinned reference memories + world diff (channels/emojis, emoji vision) | world-diff behavior |
 | `src/memory/embed.js` | vector helpers (pure: cosine/dedup/merge) + embedder over OpenRouter embeddings; vector sync + hybrid search plumbing | embedding model/space/dedup changes |
-| `src/llm/client.js` | OpenRouter call + usage/cost logging | switching SDK/endpoint |
+| `src/llm/client.js` | OpenRouter call (chat + embeddings) + app-attribution headers + usage/cost logging | switching SDK/endpoint |
 | `src/llm/loop.js` | tool loop, silence semantics | loop policy (caps, nudges) |
 | `src/llm/tools/discord.js` | search (guild+channel), read_channel, get_message, look_at_image, get_user, react | new Discord capability |
 | `src/llm/tools/memory.js` | memory_write/search/list/update/delete/link | new memory capability |

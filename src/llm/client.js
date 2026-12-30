@@ -2,15 +2,26 @@
 // Set usage.include so OpenRouter returns cost figures when the model/provider supports it.
 import OpenAI from 'openai';
 
+// App attribution per https://openrouter.ai/docs/app-attribution: HTTP-Referer is
+// REQUIRED (it is the app's identifier and the source of its icon/favicon);
+// X-OpenRouter-Title sets the display name (X-Title kept for back-compat).
+// visibility 'hidden' only applies on the very first request that creates the app.
+export function openRouterHeaders(config) {
+  const headers = { 'X-Title': config.openrouter?.title ?? 'Theory' };
+  if (config.openrouter?.title) headers['X-OpenRouter-Title'] = config.openrouter.title;
+  if (config.openrouter?.visibility) headers['X-OpenRouter-App-Visibility'] = config.openrouter.visibility;
+  if (config.openrouter?.referer) headers['HTTP-Referer'] = config.openrouter.referer;
+  return headers;
+}
+
 export function createLlm({ config, store, log }) {
   if (!config.openrouterKey) throw new Error('OPENROUTER_API_KEY is not set — put it in .env');
-
   const client = new OpenAI({
     apiKey: config.openrouterKey,
     baseURL: 'https://openrouter.ai/api/v1',
     timeout: 120_000,
     maxRetries: 2,
-    defaultHeaders: { 'X-Title': 'Theory' },
+    defaultHeaders: openRouterHeaders(config),
   });
 
   async function chat({

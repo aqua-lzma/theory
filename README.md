@@ -116,6 +116,7 @@ the dreamer keeps them fresh (and describes new emojis with vision).
 | `embedding.minScore` | vector hits below this cosine are noise (dropped, keyword fallback fills) | `0.3` |
 | `embedding.dedupThreshold` | cosine above this = merge candidate for the dreamer's curate pass | `0.95` |
 | `embedding.related` | "Related" memories injected into the prompt per generation (0 = off) | `5` |
+| `openrouter.referer` / `openrouter.title` / `openrouter.visibility` | OpenRouter app attribution: the app's URL (required to create an app page — its icon comes from that domain's favicon), display name, and `hidden` on the first request to keep it off public rankings | unset / `Theory` / unset |
 | `tools.maxIterations` | tool-loop round-trips before forcing an answer | `6` |
 | `proactive.intervalMinutes` / `proactive.chance` | roll every N minutes, speak on P of rolls | `480` / `0.2` |
 | `proactive.minHumanMessages` / `humanActivityWindowMinutes` | "room is alive" guardrail | `3` / `240` |
