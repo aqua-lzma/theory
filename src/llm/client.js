@@ -10,7 +10,7 @@ export function createLlm({ config, store, log }) {
     baseURL: 'https://openrouter.ai/api/v1',
     timeout: 120_000,
     maxRetries: 2,
-    defaultHeaders: { 'X-Title': 'theory-discord-bot' },
+    defaultHeaders: { 'X-Title': 'Theory' },
   });
 
   async function chat({
@@ -58,15 +58,15 @@ export function createLlm({ config, store, log }) {
     return res;
   }
 
-  // Embeddings via the same OpenRouter key (POST /v1/embeddings). dims must be
-  // passed explicitly by callers — the API default is 1536 and a dims change
-  // silently breaks similarity against stored vectors.
+  // Embeddings via the same OpenRouter key (POST /v1/embeddings). dims defaults to
+  // config.embedding.dims — never the API default (1536), which would silently
+  // break similarity against stored vectors.
   async function embed({ input, model, dims }) {
     const t0 = Date.now();
     const res = await client.embeddings.create({
       model: model || config.embedding.model,
       input,
-      ...(dims ? { dimensions: dims } : {}),
+      dimensions: dims ?? config.embedding.dims,
     });
     const usage = res.usage || {};
     store.recordLlmCall({

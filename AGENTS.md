@@ -151,6 +151,9 @@ the store or rebuild it with your operator-side scripts — whichever is faster.
 ## Testing rules
 
 - `npm test` runs `node --test test/` — no network, no tokens, in-memory sqlite.
+  The exception is `test/live.test.js`: three cheap real OpenRouter calls (one
+  10-token chat, two embeddings) that skip when `OPENROUTER_API_KEY` is unset —
+  with a key present they run and cost a fraction of a cent per suite.
 - Pure logic is exported for tests: `formatTranscript`, `chunkMessage`,
   `dateOrSnowflakeToSnowflake`, `parseDreamOps`, `applyDreamOps`,
   `buildDreamPrompt`, `nextCurateScope`, `renderFrictionWindow`,
