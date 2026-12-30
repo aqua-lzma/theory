@@ -39,6 +39,7 @@
     "channels": {}
   },
   "dream": { "enabled": true, "intervalHours": 24 },
+  "web": { "enabled": true, "maxChars": 12000, "timeoutSeconds": 30, "maxRedirects": 10 },
   "send": { "maxChunks": 3, "minDelayMs": 2000, "maxDelayMs": 6000, "typing": true },
   "dryRun": false
 }

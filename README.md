@@ -118,6 +118,8 @@ the dreamer keeps them fresh (and describes new emojis with vision).
 | `embedding.related` | "Related" memories injected into the prompt per generation (0 = off) | `5` |
 | `openrouter.referer` / `openrouter.title` / `openrouter.visibility` | OpenRouter app attribution: the app's URL (required to create an app page — its icon comes from that domain's favicon), display name, and `hidden` on the first request to keep it off public rankings | unset / `Theory` / unset |
 | `tools.maxIterations` | tool-loop round-trips before forcing an answer | `6` |
+| `web.enabled` / `web.maxChars` | the model's `web_fetch` tool (arbitrary http/https GET, SSRF-guarded) and the char cap on what it returns | `true` / `12000` |
+| `web.timeoutSeconds` / `web.maxRedirects` | per-fetch timeout and redirect-hop budget | `30` / `10` |
 | `proactive.baseChancePct` / `proactive.maxChancePct` | rising fire chance per human message since the bot's last in that channel: `p(n) = min(cap, base·n)`; fires renew every ≈√(π/2b) messages, so cadence self-adjusts to room activity | `0.012` / `10` |
 | `proactive.minIntervalMinutes` / `proactive.channels` | burst floor between fires; `channels` is the proactive **allowlist** — an entry opts a channel in (`baseChancePct`, `maxChancePct`, `minIntervalMinutes` as overrides; `disabled: true` opts back out), no entry = no proactive there. Ids live in private config | `120` / `{}` |
 | `dream.enabled` / `dream.intervalHours` | memory-store consolidation schedule | `true` / `24` |

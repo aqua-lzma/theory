@@ -84,6 +84,7 @@ export function loadConfig(env = process.env) {
     ...config.proactive,
   };
   config.dream = { enabled: true, intervalHours: 24, ...config.dream };
+  config.web = { enabled: true, maxChars: 12000, timeoutSeconds: 30, maxRedirects: 10, ...config.web };
   config.send = { maxChunks: 3, minDelayMs: 2000, maxDelayMs: 6000, typing: true, ...config.send };
   config.channels = { allowed: [], watched: [], ...config.channels };
   // OpenRouter app attribution: HTTP-Referer (required — it is the app's identity
