@@ -103,7 +103,8 @@ export function makeStore(db) {
     `),
     countVecs: db.prepare('SELECT COUNT(*) AS n FROM memory_vecs'),
     // Embeddable pool for the dreamer's dedup + the backfill script.
-    listEmbeddable: db.prepare("SELECT id, content FROM memories WHERE kind != 'reference'"),
+    listEmbeddable: db.prepare("SELECT * FROM memories WHERE kind != 'reference'"),
+    listDirectory: db.prepare('SELECT user_id, username, display_name FROM users WHERE display_name IS NOT NULL'),
   };
 
   function writeMemory({ scope, user_id = null, channel_id = null, kind = 'fact', content, source = 'model', pinned = 0, user_ids = [] }) {
@@ -455,7 +456,26 @@ export function makeStore(db) {
     listByIds,
     touchHits,
     vecCount,
-    listEmbeddable: () => stmt.listEmbeddable.all(),
+    listEmbeddable: () => attachTags(stmt.listEmbeddable.all()),
+    listDirectory: () => stmt.listDirectory.all(),
+
+    // Union tags into a memory (used by the dream's tag-repair op): existing tags
+    // survive, names filled from the member directory.
+    addMemoryUsers(id, userIds) {
+      const tags = [
+        ...new Set((Array.isArray(userIds) ? userIds : []).map(String).filter((u) => /^\d{15,21}$/.test(u))),
+      ];
+      if (!tags.length) return 0;
+      return db.transaction(() => {
+        let n = 0;
+        for (const uid of tags) {
+          const u = stmt.getUser.get(uid);
+          stmt.insertTag.run(id, uid, u?.username ?? null, u?.display_name ?? null);
+          n++;
+        }
+        return n;
+      })();
+    },
     referenceRows: (marker) =>
       db.prepare("SELECT * FROM memories WHERE kind = 'reference' AND content LIKE ? || '%' ORDER BY id").all(marker),
     searchMemories,

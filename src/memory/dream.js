@@ -25,12 +25,15 @@ Allowed ops:
 - {"type":"decay","ids":[4]} — still true but not important right now; it will fade over time.
 - {"type":"promote","ids":[5]} — a recurring, important fact about a person or the server; moves to long-term guild memory.
 - {"type":"compress","ids":[7],"content":"..."} — a memory over 250 characters is bloated; replace it with a tighter version of the same content. Keep every distinct fact, keep names and dates verbatim, plain third-person notes — not telegraphic shorthand.
+- {"type":"tag","ids":[7],"user_ids":["123"]} — the memory's text names a person it is not tagged with; attach the tag so the memory surfaces when that person is present. Tags are added, never removed.
 
 Rules:
 - Never invent facts that are not supported by the memories given.
 - Prefer fewer, well-written memories over many small ones. A healthy pass is net-neutral or net-shrinking — never mint new facts.
 - Write memories as short third-person notes: "likes cheap instant ramen", "organizes the monthly game night".
 - The == CURATE == slice is a quality pass over rows you would otherwise never revisit: merge duplicates into one canonical memory, tighten wording into present-tense operational language ("X uses Y", not "X was changed to Y"), and consolidate one person's scattered traits into fewer, better notes. Delete a curate-row only when a better memory preserves its information; standalone low-value rows stay.
+- The == DUPLICATE PAIRS == section lists statistically near-identical memories. Merge each real duplicate into one canonical memory that preserves every distinct detail — but skip pairs that merely share a topic; similarity is a candidate list, not a verdict.
+- The == TAG REPAIR == section lists memories whose text names a person they are not tagged with. Issue tag ops for the ones that are genuinely about that person; a passing name mention is not ownership.
 - Uncertainty never justifies deleting genuine lore: if the evidence is insufficient, decay instead. Being ruthless is reserved for one-off recaps.
 - Do not rewrite memories that are already fine — but be ruthless about one-off recaps.
 - The STORE section shows current usage vs per-scope caps. When a scope is over cap, deleting down to cap is part of the job: pick the least valuable entries in that scope.`;
@@ -72,6 +75,57 @@ const FRICTION_WINDOW_CHARS = 24_000;
 export function nextCurateScope(lastScope) {
   const idx = CURATE_ROTATION.indexOf(lastScope);
   return CURATE_ROTATION[(idx + 1) % CURATE_ROTATION.length];
+}
+
+// Does content actually name this person? Pure for tests. Two ways to match:
+// (a) the display name appears with word boundaries; (b) a content word (>=3
+// chars) is a name-prefix or the name is a word-prefix — handles nicknames
+// (Lil -> lilia) and decorated handles (Op7 -> op7-massreportedMutedTilNov9,
+// rue -> rue____). Names under 3 chars never match.
+export function mentionsName(content, name) {
+  const n = String(name || '').toLowerCase();
+  if (!n || n.length < 3) return false;
+  const lower = String(content || '').toLowerCase();
+  const at = lower.indexOf(n);
+  if (at !== -1) {
+    const before = at > 0 ? lower[at - 1] : ' ';
+    const after = at + n.length < lower.length ? lower[at + n.length] : ' ';
+    if (!/[\p{L}\p{N}_]/u.test(before) && !/[\p{L}\p{N}_]/u.test(after)) return true;
+  }
+  // prefix-family match on content words: a content word extending into the name
+  // (nickname), or the name extending into a word only via decoration (not letters)
+  const words = lower.split(/[^\p{L}\p{N}_]+/u).filter((w) => w.length >= 3);
+  return words.some((w) => {
+    if (n.startsWith(w)) return true;
+    if (w.startsWith(n)) {
+      const next = w[n.length];
+      return next !== undefined && !/[\p{L}]/u.test(next); // rue____ yes, aquarium no
+    }
+    return false;
+  });
+}
+
+// Tag repair candidates: rows whose text names a directory member not among their
+// tags. Pure for tests. rows: [{id, content, users}]; directory: [{user_id,
+// display_name}]. Returns [{ id, userId, name, content }] — earliest mention wins,
+// one suggestion per row.
+export function findUntaggedMentions(rows, directory) {
+  const out = [];
+  const names = directory.filter((u) => u.display_name);
+  for (const row of rows || []) {
+    const tagged = new Set(row.users || []);
+    const lower = String(row.content || '').toLowerCase();
+    let best = null;
+    for (const u of names) {
+      if (tagged.has(u.user_id)) continue;
+      const at = lower.indexOf(u.display_name.toLowerCase());
+      const hitAt = at !== -1 ? at : Number.MAX_SAFE_INTEGER;
+      if (!mentionsName(row.content, u.display_name)) continue;
+      if (!best || hitAt < best.at) best = { at: hitAt, u };
+    }
+    if (best) out.push({ id: row.id, userId: best.u.user_id, name: best.u.display_name, content: row.content });
+  }
+  return out;
 }
 
 export async function runDream({ config, log, llm, store, embedder = null }) {
@@ -124,7 +178,28 @@ export async function runDream({ config, log, llm, store, embedder = null }) {
     const curateRows = store.listCurateCandidates(curateScope);
     const longRows = store.listLongMemories(LONG_MEMORY_MIN, LONG_MEMORY_LIMIT);
 
-    if (!mems.length && !worldLines.length && !curateRows.length && !longRows.length) {
+    // Dreamer features powered by embeddings (Phase 2): near-duplicate merge
+    // candidates and tag-repair suggestions. Both are candidate lists — the
+    // librarian decides.
+    let dupLines = [];
+    let repairLines = [];
+    let allowedTagPairs = null;
+    if (embedder?.enabled) {
+      const pairs = embedder.dedupCandidates().slice(0, 10);
+      const contentOf = new Map(store.listEmbeddable().map((r) => [r.id, r.content]));
+      dupLines = pairs.map(([a, b, score]) => {
+        const ca = contentOf.get(a) || '(gone)';
+        const cb = contentOf.get(b) || '(gone)';
+        return `[${a}] ${ca}\n  ↔ [${b}] ${cb} (similarity ${score.toFixed(2)})`;
+      });
+      const repairs = findUntaggedMentions(store.listEmbeddable(), store.listDirectory()).slice(0, 10);
+      repairLines = repairs.map(
+        (r) => `[${r.id}] mentions ${r.name} (${r.userId}) not tagged :: ${r.content}`
+      );
+      allowedTagPairs = new Set(repairs.map((r) => `${r.id}:${r.userId}`));
+    }
+
+    if (!mems.length && !worldLines.length && !curateRows.length && !longRows.length && !dupLines.length && !repairLines.length) {
       // Even the skip path persists the cursor so the rotation never stalls.
       store.finishDream(dreamId, { skipped: 'nothing to review', curatedScope: curateScope }, listedAt);
       log.info('dream skipped — nothing new');
@@ -152,6 +227,8 @@ export async function runDream({ config, log, llm, store, embedder = null }) {
               (m) => `[${m.id}] scope=${m.scope} strength=${m.strength.toFixed(2)} :: ${m.content}`
             ),
             longLines: longRows.map((m) => `[${m.id}] ${m.content}`),
+            dupPairs: dupLines,
+            tagRepairs: repairLines,
             sinceIso: new Date(sinceMs).toISOString(),
             storeStats: store.stats(),
             caps: { guild: config.memory.maxGuild, channel: config.memory.maxChannel, user: config.memory.maxUser },
@@ -164,7 +241,8 @@ export async function runDream({ config, log, llm, store, embedder = null }) {
     const stats = applyDreamOps({
       store,
       ops,
-      allowedTypes: ['merge', 'delete', 'decay', 'promote', 'compress'],
+      allowedTypes: ['merge', 'delete', 'decay', 'promote', 'compress', 'tag'],
+      allowedTags: allowedTagPairs,
     });
     stats.embedded = await syncDirty([...stats.reembed, ...worldWrittenIds]);
 
@@ -235,6 +313,8 @@ export function buildDreamPrompt({
   curateScope,
   curateLines,
   longLines,
+  dupPairs = [],
+  tagRepairs = [],
   sinceIso,
   storeStats = {},
   caps = {},
@@ -255,6 +335,12 @@ export function buildDreamPrompt({
   const long = longLines?.length
     ? `\n\n== LONG MEMORIES ==\nOver 250 characters — compress what is bloated:\n${longLines.join('\n')}`
     : '';
+  const dup = dupPairs?.length
+    ? `\n\n== DUPLICATE PAIRS ==\nNear-identical (cosine similarity) — merge real duplicates, skip same-topic pairs:\n${dupPairs.join('\n')}`
+    : '';
+  const tags = tagRepairs?.length
+    ? `\n\n== TAG REPAIR ==\nText names a person not in the tags — tag ops for genuine ownership:\n${tagRepairs.join('\n')}`
+    : '';
   return `Time now: ${new Date().toISOString()}. Last dream: ${sinceIso}.
 Below: the memory entries that changed since the last dream, then world changes the bot noticed (new/deleted channels, new emojis).
 
@@ -262,7 +348,7 @@ Below: the memory entries that changed since the last dream, then world changes 
 ${memories || '(none)'}
 
 == WORLD CHANGES ==
-${worldLines?.length ? worldLines.join('\n') : '(none — server layout is unchanged)'}${curate}${long}
+${worldLines?.length ? worldLines.join('\n') : '(none — server layout is unchanged)'}${curate}${long}${dup}${tags}
 
 == STORE ==
 ${counts}${prune}
@@ -385,10 +471,12 @@ export function parseDreamOps(text) {
 // Apply ops in one transaction. `allowedTypes` keeps each model call's op menu
 // honest (librarian and retro have disjoint menus); ops outside it count invalid.
 // `maxContentChars` (when set) refuses over-length retro writes — never truncates.
-// Returns stats plus `reembed`: the ids whose content changed (need re-embedding).
-// promote/decay keep the content, so their vectors stay valid.
-export function applyDreamOps({ store, ops, allowedTypes = null, maxContentChars = 0 }) {
-  const stats = { write: 0, merge: 0, delete: 0, promote: 0, decay: 0, compress: 0, invalid: 0 };
+// `allowedTags` (Set of "id:userId") bounds tag ops to host-suggested pairs — the
+// model cannot invent ownership. Returns stats plus `reembed`: the ids whose
+// content changed (need re-embedding). promote/decay keep the content, so their
+// vectors stay valid.
+export function applyDreamOps({ store, ops, allowedTypes = null, maxContentChars = 0, allowedTags = null }) {
+  const stats = { write: 0, merge: 0, delete: 0, promote: 0, decay: 0, compress: 0, tag: 0, invalid: 0 };
   const reembed = [];
   const allowed = allowedTypes ? new Set(allowedTypes) : null;
   const idsOf = (op) => {
@@ -438,6 +526,34 @@ export function applyDreamOps({ store, ops, allowedTypes = null, maxContentChars
               reembed.push(ids[0]);
               stats.compress++;
             } else stats.invalid++;
+            break;
+          }
+          case 'tag': {
+            const ids = idsOf(op);
+            const wanted = (Array.isArray(op.user_ids) ? op.user_ids : []).map(String);
+            if (!ids.length || !wanted.length) {
+              stats.invalid++;
+              break;
+            }
+            let applied = 0;
+            for (const id of ids) {
+              for (const uid of wanted) {
+                // Suggestion-list guard: only host-suggested (id, user) pairs land,
+                // and only while the content still names the person.
+                if (allowedTags && !allowedTags.has(`${id}:${uid}`)) {
+                  stats.invalid++;
+                  continue;
+                }
+                const row = store.getMemory(id);
+                const u = store.getUser(uid);
+                if (!row || !u?.display_name || !mentionsName(row.content, u.display_name)) {
+                  stats.invalid++;
+                  continue;
+                }
+                applied += store.addMemoryUsers(id, [uid]);
+              }
+            }
+            stats.tag += applied;
             break;
           }
           case 'write': {

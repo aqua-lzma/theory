@@ -6,6 +6,7 @@ import {
   applyDreamOps,
   buildDreamPrompt,
   buildRetroPrompt,
+  findUntaggedMentions,
   nextCurateScope,
   parseDreamOps,
   renderFrictionWindow,
@@ -17,6 +18,88 @@ test('parseDreamOps extracts the ops object from noisy model output', () => {
   assert.deepEqual(parseDreamOps(text), [{ type: 'delete', ids: [3] }]);
   assert.deepEqual(parseDreamOps('no json here'), []);
   assert.deepEqual(parseDreamOps('{"nope":1}'), []);
+});
+
+test('findUntaggedMentions spots named-but-untagged rows, skips tagged and substring hits', () => {
+  const directory = [
+    { user_id: '111', display_name: 'aqua' },
+    { user_id: '222', display_name: 'Bo' }, // too short — ignored
+    { user_id: '333', display_name: 'Kshat' },
+  ];
+  const rows = [
+    { id: 1, content: 'aqua runs the game night', users: [] }, // untagged mention -> hit
+    { id: 2, content: 'aqua likes tea', users: ['111'] }, // already tagged -> skip
+    { id: 3, content: 'aquarium hobby grows', users: [] }, // substring inside a word -> skip
+    { id: 4, content: 'Kshat owes aqua a game', users: [] }, // first boundary hit wins (Kshat)
+    { id: 5, content: 'nothing here', users: [] }, // no mention
+  ];
+  const found = findUntaggedMentions(rows, directory);
+  assert.deepEqual(
+    found.map((f) => [f.id, f.userId, f.name]),
+    [
+      [1, '111', 'aqua'],
+      [4, '333', 'Kshat'],
+    ]
+  );
+  assert.deepEqual(findUntaggedMentions([], directory), []);
+});
+
+test('applyDreamOps tag op unions tags, verifies content + suggestion list', () => {
+  const store = makeStore(openDb(':memory:'));
+  const id = store.writeMemory({ scope: 'guild', content: 'Kshat runs the game night', user_ids: ['1111111111111111111'] });
+  const other = store.writeMemory({ scope: 'guild', content: 'nothing here' });
+
+  // directory entries so the store can resolve display names
+  store.upsertUser({ user_id: '3333333333333333333', username: 'kshat', display_name: 'Kshat', avatar_url: null });
+  store.upsertUser({ user_id: '4444444444444444444', username: 'unrelated', display_name: 'Unrelated', avatar_url: null });
+
+  const stats = applyDreamOps({
+    store,
+    ops: [
+      { type: 'tag', ids: [id], user_ids: ['3333333333333333333'] }, // suggested + named -> applies
+      { type: 'tag', ids: [id], user_ids: ['4444444444444444444'] }, // suggested? no -> refused
+      { type: 'tag', ids: [other], user_ids: ['3333333333333333333'] }, // suggested but content silent -> refused
+      { type: 'tag', ids: [id], user_ids: ['not-an-id'] },
+    ],
+    allowedTypes: ['tag'],
+    allowedTags: new Set([`${id}:3333333333333333333`, `${other}:3333333333333333333`]),
+  });
+
+  assert.equal(stats.tag, 1, 'only the suggested + content-backed pair lands');
+  assert.equal(stats.invalid, 3);
+  const row = store.getMemory(id);
+  assert.deepEqual(
+    row.users.sort(),
+    ['1111111111111111111', '3333333333333333333'],
+    'existing tag survives, suggestion added'
+  );
+  assert.deepEqual(store.getMemory(other).users, [], 'invented tags never land');
+});
+
+test('buildDreamPrompt renders duplicate pairs and tag repair sections', () => {
+  const prompt = buildDreamPrompt({
+    memories: [],
+    worldLines: [],
+    curateScope: 'guild',
+    curateLines: [],
+    longLines: [],
+    dupPairs: ['[7] likes tea\n  ↔ [9] really likes tea (similarity 0.98)'],
+    tagRepairs: ['[7] mentions aqua (111) not tagged :: aqua runs the game night'],
+    sinceIso: '2026-01-01T00:00:00.000Z',
+    storeStats: { total: 2, guild: 2, channel: 0, user: 0 },
+    caps: { guild: 100, channel: 100, user: 100 },
+  });
+  assert.match(prompt, /== DUPLICATE PAIRS ==/);
+  assert.match(prompt, /↔ \[9\]/);
+  assert.match(prompt, /== TAG REPAIR ==/);
+  assert.match(prompt, /mentions aqua \(111\) not tagged/);
+
+  const bare = buildDreamPrompt({
+    memories: [],
+    worldLines: [],
+    sinceIso: '2026-01-01T00:00:00.000Z',
+  });
+  assert.doesNotMatch(bare, /== DUPLICATE PAIRS|== TAG REPAIR/);
 });
 
 test('nextCurateScope rotates guild -> channel -> user -> guild', () => {
