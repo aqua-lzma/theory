@@ -1,7 +1,10 @@
 // Builds the "Things you remember" block for the system prompt from the three
 // memory scopes. Trim order when over budget: person sections first, then
 // channel, then guild — pinned rows survive longest because queries rank them first.
-export function assembleMemoryBlock({ store, config, channelId, authorIds, authorNames }) {
+// `relatedRows` (optional, embedding-searched by pipeline.js) fill leftover budget
+// as a "Related" section after the deterministic sections — relevance injection,
+// never at the cost of the deterministic rows, and presence-gated like the rest.
+export function assembleMemoryBlock({ store, config, channelId, authorIds, authorNames, relatedRows = [] }) {
   const m = config.memory;
   const parts = [];
 
@@ -30,6 +33,26 @@ export function assembleMemoryBlock({ store, config, channelId, authorIds, autho
     block = parts.join('\n\n');
   }
   if (block.length > m.budgetChars) block = block.slice(0, m.budgetChars) + '\n- …';
+
+  const relatedTop = config.embedding?.related ?? 0;
+  if (relatedTop > 0 && relatedRows.length) {
+    const includedIds = new Set([...block.matchAll(/- \[(\d+)\]/g)].map((x) => x[1]));
+    const fresh = relatedRows
+      .filter((r) => !includedIds.has(String(r.id)) && isLive(r))
+      .slice(0, relatedTop);
+    const room = m.budgetChars - block.length;
+    if (fresh.length && room > 40) {
+      const lines = [];
+      let used = 0;
+      for (const r of fresh) {
+        const line = `- [${r.id}] ${r.content}`;
+        if (used + line.length + 1 > room) break;
+        lines.push(line);
+        used += line.length + 1;
+      }
+      if (lines.length) block += `\n\n## Related (surfaced by relevance)\n${lines.join('\n')}`;
+    }
+  }
   return block;
 }
 

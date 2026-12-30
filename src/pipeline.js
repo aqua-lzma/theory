@@ -55,6 +55,7 @@ export function createPipeline({ config, log, llm, store, client, embedder = nul
       channelId: channel.id,
       authorIds,
       authorNames,
+      relatedRows: await relatedRowsFor({ triggerMessage, ordered }),
     });
 
     const registry = buildRegistry({
@@ -116,6 +117,29 @@ export function createPipeline({ config, log, llm, store, client, embedder = nul
     });
     if (sent) store.touchChannelBot(channel.id);
     log.info({ gen, chars: reply.length }, `gen ${gen} | complete (${trace.length} loop steps)`);
+    }
+
+    // Relevance injection: embed the trigger text (or the tail of the window for
+    // proactive triggers) and pull the most semantically relevant memories. The
+    // assembler places them in leftover budget, presence-gated, after the
+    // deterministic sections. Best-effort: any failure just means no Related.
+    async function relatedRowsFor({ triggerMessage, ordered }) {
+      if (!embedder?.enabled || !config.embedding.related) return [];
+      try {
+        const text = (triggerMessage?.content || ordered.slice(-3).map((msg) => msg.content).join(' '))
+          .slice(0, 500);
+        if (!text.trim()) return [];
+        const qv = await embedder.queryVec(text);
+        if (!qv) return [];
+        const hits = store
+          .vecSearch({ vec: qv, model: embedder.model, dims: embedder.dims, limit: config.embedding.related * 2 })
+          .filter((h) => h.score >= config.embedding.minScore);
+        if (!hits.length) return [];
+        return store.listByIds(hits.map((h) => h.id));
+      } catch (err) {
+        log.warn({ err: err.message }, 'related-memory injection failed — skipping Related section');
+        return [];
+      }
     }
   };
 }

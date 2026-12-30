@@ -44,7 +44,7 @@ consolidation: librarian + retrospective; parse/apply ops are pure). Boot:
 | `src/config.js` | load config.json + gitignored config.private.json overlay + prompts/*.md blocks, defaults, env overrides | adding a config key (update README table too) |
 | `src/db.js` | sqlite open + single clean base migration | schema changes (edit the base, rebuild the store) |
 | `src/memory/store.js` | ALL sql; scope validation; tags, aliases, decay/promote | new queries or memory semantics |
-| `src/memory/assemble.js` | memory block for the prompt (id-prefixed lines) + trim order + presence gating | memory budget/format changes |
+| `src/memory/assemble.js` | memory block for the prompt (id-prefixed lines) + trim order + presence gating + "Related" relevance injection (leftover budget, presence-gated) | memory budget/format changes |
 | `src/memory/dream.js` | librarian + retrospective over the friction window; curate rotation, compress op, store-cap pruning; op parsing/application | dream behavior |
 | `src/memory/reference.js` | pinned reference memories + world diff (channels/emojis, emoji vision) | world-diff behavior |
 | `src/memory/embed.js` | vector helpers (pure: cosine/dedup/merge) + embedder over OpenRouter embeddings; vector sync + hybrid search plumbing | embedding model/space/dedup changes |
@@ -93,6 +93,8 @@ consolidation: librarian + retrospective; parse/apply ops are pure). Boot:
   model+dims stored per row — a row in another space is invisible to searches.
   Sync is best-effort (failures leave the vector missing; keyword search still
   works) and `npm run backfill` repairs at deploy time while the bot is down.
+  Deterministic prompt sections always beat the "Related" injection; Related rows
+  are presence-gated like everything else and never repeat a row already shown.
   Schema note: existing stores need a hand-ALTER to add `memory_vecs` before the
   bot restarts (the base migration only runs on fresh DBs) — deploy order is
   ALTER → restart → backfill.

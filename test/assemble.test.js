@@ -4,7 +4,10 @@ import { openDb } from '../src/db.js';
 import { makeStore } from '../src/memory/store.js';
 import { assembleMemoryBlock } from '../src/memory/assemble.js';
 
-const config = { memory: { budgetChars: 10000, guildTop: 10, channelTop: 10, perUserTop: 5 } };
+const config = {
+  memory: { budgetChars: 10000, guildTop: 10, channelTop: 10, perUserTop: 5 },
+  embedding: { related: 5 },
+};
 
 function freshStore() {
   return makeStore(openDb(':memory:'));
@@ -77,4 +80,101 @@ test('user-scope memories still surface only for their owner', () => {
   });
   assert.match(present, /Person: aqua \(id 111111111111111111\)/);
   assert.match(present, /likes rust/);
+});
+
+test('Related section surfaces relevance-pulled rows not already present', () => {
+  const store = freshStore();
+  // a channel memory of a DIFFERENT channel: outside this block's deterministic
+  // channel section, so only the Related section can surface it
+  const elsewhere = store.writeMemory({ scope: 'channel', channel_id: 'c2', content: 'the fermentation tunnel incident' });
+  const pinnedHere = store.writeMemory({ scope: 'channel', channel_id: 'c', content: 'this channel runs a game night' });
+
+  const block = assembleMemoryBlock({
+    store,
+    config,
+    channelId: 'c',
+    authorIds: ['999999999999999999'],
+    authorNames: new Map(),
+    relatedRows: [store.getMemory(elsewhere), store.getMemory(pinnedHere)],
+  });
+  assert.match(block, /## Related \(surfaced by relevance\)/);
+  assert.match(block, new RegExp(`- \\[${elsewhere}\\] the fermentation tunnel incident$`, 'm'));
+  assert.equal((block.match(/fermentation tunnel incident/g) || []).length, 1);
+  const relatedPart = block.split('## Related')[1] || '';
+  assert.ok(!relatedPart.includes(`[${pinnedHere}]`), 'the already-included channel row is not repeated');
+});
+
+test('Related rows already in the deterministic block are not repeated', () => {
+  const store = freshStore();
+  const id = store.writeMemory({ scope: 'guild', content: 'the server motto' });
+
+  const block = assembleMemoryBlock({
+    store,
+    config,
+    channelId: 'c',
+    authorIds: ['999999999999999999'],
+    authorNames: new Map(),
+    relatedRows: [store.getMemory(id)],
+  });
+  assert.equal((block.match(/the server motto/g) || []).length, 1, 'shown exactly once');
+  assert.doesNotMatch(block, /## Related/);
+});
+
+test('Related rows are presence-gated like everything else', () => {
+  const store = freshStore();
+  const tagged = store.writeMemory({
+    scope: 'guild',
+    content: 'aquas secret project',
+    user_ids: ['111111111111111111'],
+  });
+
+  const block = assembleMemoryBlock({
+    store,
+    config,
+    channelId: 'c',
+    authorIds: ['999999999999999999'],
+    authorNames: new Map(),
+    relatedRows: [store.getMemory(tagged)],
+  });
+  assert.doesNotMatch(block, /secret project/, 'an absent persons row stays hidden');
+
+  const withAqua = assembleMemoryBlock({
+    store,
+    config,
+    channelId: 'c',
+    authorIds: ['111111111111111111'],
+    authorNames: new Map([['111111111111111111', 'aqua']]),
+    relatedRows: [store.getMemory(tagged)],
+  });
+  assert.match(withAqua, /secret project/);
+});
+
+test('Related respects the configured cap and the leftover budget', () => {
+  const store = freshStore();
+  const deterministic = [];
+  for (let i = 0; i < 8; i++) deterministic.push(store.writeMemory({ scope: 'guild', content: `top lore ${i} `.repeat(30) }));
+  const related = [];
+  for (let i = 0; i < 5; i++) related.push(store.writeMemory({ scope: 'channel', channel_id: 'c2', content: `related lore ${i} `.repeat(20) }));
+  const relatedRows = related.map((id) => store.getMemory(id));
+
+  const capped = assembleMemoryBlock({
+    store,
+    config: { ...config, embedding: { related: 3 } },
+    channelId: 'c',
+    authorIds: ['999999999999999999'],
+    authorNames: new Map(),
+    relatedRows,
+  });
+  assert.equal((capped.match(/^- \[\d+\]/gm) || []).length, 8 + 3, '8 deterministic tops + 3 related (cap)');
+
+  const tight = assembleMemoryBlock({
+    store,
+    config: { ...config, memory: { ...config.memory, budgetChars: 900 } },
+    channelId: 'c',
+    authorIds: ['999999999999999999'],
+    authorNames: new Map(),
+    relatedRows,
+  });
+  assert.doesNotMatch(tight, /## Related/, 'no leftover budget -> no Related section');
+  assert.ok(tight.length <= 950, 'budget respected with the truncation marker');
 });
