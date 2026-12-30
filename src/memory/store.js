@@ -1,6 +1,8 @@
 // All SQLite access lives here — prepared statements over the tables from db.js.
 // Convention: timestamps are ISO UTC strings from nowIso(); memory scope rules are
 // enforced here (user scope needs user_id, channel scope needs channel_id).
+import { cosineSimilarity, blobToVec } from './embed.js';
+
 const nowIso = () => new Date().toISOString();
 
 function escapeLike(text) {
@@ -87,6 +89,21 @@ export function makeStore(db) {
       ORDER BY strength DESC, updated_at DESC LIMIT ?
     `),
     memoryStats: db.prepare('SELECT scope, COUNT(*) AS n FROM memories GROUP BY scope'),
+    // Embeddings (memory_vecs): one vector per memory, same model+dims space only.
+    upsertVec: db.prepare(
+      'INSERT OR REPLACE INTO memory_vecs (memory_id, model, dims, vec, updated_at) VALUES (?, ?, ?, ?, ?)'
+    ),
+    getVec: db.prepare('SELECT * FROM memory_vecs WHERE memory_id = ?'),
+    vecsInSpace: db.prepare('SELECT memory_id, vec FROM memory_vecs WHERE model = ? AND dims = ?'),
+    deleteVec: db.prepare('DELETE FROM memory_vecs WHERE memory_id = ?'),
+    deleteVecsByChannel: db.prepare(`
+      DELETE FROM memory_vecs WHERE memory_id IN (
+        SELECT id FROM memories WHERE scope = 'channel' AND channel_id = ?
+      )
+    `),
+    countVecs: db.prepare('SELECT COUNT(*) AS n FROM memory_vecs'),
+    // Embeddable pool for the dreamer's dedup + the backfill script.
+    listEmbeddable: db.prepare("SELECT id, content FROM memories WHERE kind != 'reference'"),
   };
 
   function writeMemory({ scope, user_id = null, channel_id = null, kind = 'fact', content, source = 'model', pinned = 0, user_ids = [] }) {
@@ -232,9 +249,12 @@ export function makeStore(db) {
   // state, and stamp the flush moment — the transcript builder ignores everything
   // older, so the bot's context window effectively starts at the flush point.
   function clearChannelData(channelId) {
-    const memories = db
-      .prepare("DELETE FROM memories WHERE scope = 'channel' AND channel_id = ?")
-      .run(channelId).changes;
+    const memories = db.transaction(() => {
+      stmt.deleteVecsByChannel.run(channelId);
+      return db
+        .prepare("DELETE FROM memories WHERE scope = 'channel' AND channel_id = ?")
+        .run(channelId).changes;
+    })();
     db.prepare(`
       INSERT INTO channel_state (channel_id, context_cleared_at) VALUES (?, ?)
       ON CONFLICT(channel_id) DO UPDATE SET
@@ -317,6 +337,53 @@ export function makeStore(db) {
     for (const id of ids) stmt.updateTouchHits.run({ id, now: nowIso() });
   }
 
+  // --- Vector layer (memory_vecs): BLOB storage + JS cosine scan. ---
+  // At this store's scale (hundreds of rows) a JS scan is microseconds and avoids
+  // native extension risk; only revisit (sqlite-vec) if the store grows 10k+.
+  // Vectors are same-model-and-dims only — rows in another space are invisible.
+
+  function setVec(memoryId, model, dims, vec) {
+    stmt.upsertVec.run(memoryId, model, dims, vec, nowIso());
+  }
+
+  function getVec(memoryId) {
+    const row = stmt.getVec.get(memoryId);
+    return row ? { ...row, vec: blobToVec(row.vec) } : null;
+  }
+
+  // Top-k by cosine. Returns [{ id, score }] sorted best-first, filtered to the
+  // given model+dims space (a stale-space row can never surface).
+  function vecSearch({ vec, model, dims, limit = 10, excludeIds = [] }) {
+    const q = vec instanceof Float32Array ? vec : blobToVec(vec);
+    const exclude = new Set(excludeIds);
+    const hits = [];
+    for (const r of stmt.vecsInSpace.all(model, dims)) {
+      if (exclude.has(r.memory_id)) continue;
+      const v = blobToVec(r.vec);
+      if (v.length !== q.length) continue;
+      hits.push({ id: r.memory_id, score: cosineSimilarity(q, v) });
+    }
+    hits.sort((a, b) => b.score - a.score);
+    return hits.slice(0, Math.max(limit, 1));
+  }
+
+  // Rows in the given order (relevance order for search callers). With touch
+  // (default) the fetch counts as a hit; pass touch:false when a caller filters
+  // before returning and touches the survivors itself.
+  function listByIds(ids, { touch = true } = {}) {
+    const out = [];
+    for (const id of ids) {
+      const row = stmt.getMemory.get(id);
+      if (row) out.push(row);
+    }
+    if (touch) touchHits(out.map((r) => r.id));
+    return attachTags(out);
+  }
+
+  function vecCount() {
+    return stmt.countVecs.get().n;
+  }
+
   function updateMemory(id, patch = {}) {
     const sets = [];
     const params = { id, now: nowIso() };
@@ -340,7 +407,11 @@ export function makeStore(db) {
     return getMemory(id);
   }
 
-  const deleteMemory = (id) => db.prepare('DELETE FROM memories WHERE id = ?').run(id).changes > 0;
+  const deleteMemory = (id) =>
+    db.transaction(() => {
+      stmt.deleteVec.run(id); // no FK pragma — cascade manually
+      return db.prepare('DELETE FROM memories WHERE id = ?').run(id).changes > 0;
+    })();
 
   // Dream op: a user-scoped memory that keeps proving true becomes server-wide lore.
   function promoteMemory(id) {
@@ -378,6 +449,13 @@ export function makeStore(db) {
     mergeMemoryUsers,
     linkUsers,
     expandUserIds,
+    setVec,
+    getVec,
+    vecSearch,
+    listByIds,
+    touchHits,
+    vecCount,
+    listEmbeddable: () => stmt.listEmbeddable.all(),
     referenceRows: (marker) =>
       db.prepare("SELECT * FROM memories WHERE kind = 'reference' AND content LIKE ? || '%' ORDER BY id").all(marker),
     searchMemories,

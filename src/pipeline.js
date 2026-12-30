@@ -12,7 +12,7 @@ import { buildSystemPrompt, buildUserMessage } from './prompt.js';
 import { runToolLoop } from './llm/loop.js';
 import { buildRegistry } from './llm/tools/registry.js';
 
-export function createPipeline({ config, log, llm, store, client }) {
+export function createPipeline({ config, log, llm, store, client, embedder = null }) {
   return async function generate(job) {
     const { channel, trigger, triggerMessage, via = 'mention' } = job;
     const guild = channel.guild;
@@ -57,7 +57,15 @@ export function createPipeline({ config, log, llm, store, client }) {
       authorNames,
     });
 
-    const registry = buildRegistry({ client, config, log, llm, store, current: { channel, guild, trigger } });
+    const registry = buildRegistry({
+      client,
+      config,
+      log,
+      llm,
+      store,
+      embedder,
+      current: { channel, guild, trigger },
+    });
     const tools = [...registry.values()].map(({ name, description, parameters }) => ({
       name,
       description,

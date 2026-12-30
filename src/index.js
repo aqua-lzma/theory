@@ -7,6 +7,7 @@ import { createLogger } from './logger.js';
 import { openDb } from './db.js';
 import { makeStore } from './memory/store.js';
 import { createLlm } from './llm/client.js';
+import { createEmbedder } from './memory/embed.js';
 import { createPipeline } from './pipeline.js';
 import { createQueue } from './queue.js';
 import { createClient } from './discord/client.js';
@@ -39,6 +40,7 @@ async function main() {
   const db = openDb(config.databasePath);
   const store = makeStore(db);
   const llm = createLlm({ config, store, log });
+  const embedder = createEmbedder({ config, store, llm, log });
 
   const client = createClient({ config, log });
   try {
@@ -58,11 +60,11 @@ async function main() {
   await registerCommands({ client, config, log });
   attachCommandHandler({ client, config, log, store });
 
-  const pipeline = createPipeline({ config, log, llm, store, client });
+  const pipeline = createPipeline({ config, log, llm, store, client, embedder });
   const enqueue = createQueue({ run: pipeline, log });
   attachListeners({ client, config, log, store, enqueue });
   startProactive({ config, log, client, store, enqueue });
-  startDreamer({ config, log, client, store, llm });
+  startDreamer({ config, log, client, store, llm, embedder });
 
   if (config.dryRun) log.warn('DRY_RUN is on — outgoing messages will be logged, not sent');
 }

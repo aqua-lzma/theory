@@ -66,6 +66,15 @@ export function loadConfig(env = process.env) {
     ...config.memory,
   };
   config.tools = { maxIterations: 6, searchScan: 200, ...config.tools };
+  config.embedding = {
+    enabled: true, // false -> everything falls back to keyword search; vectors are best-effort
+    model: 'openai/text-embedding-3-small',
+    dims: 512, // explicit per call — the API default (1536) would mix spaces if it ever changed
+    minScore: 0.3, // vector hits below this cosine are noise — dropped, keyword fallback fills
+    dedupThreshold: 0.95, // cosine above this = merge candidate for the dreamer
+    related: 5, // "Related" memories injected into the prompt per generation (0 = off)
+    ...config.embedding,
+  };
   config.proactive = {
     enabled: true,
     intervalMinutes: 480, // tick every 8h...

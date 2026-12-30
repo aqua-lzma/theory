@@ -72,6 +72,7 @@ test('applyDreamOps honors allowedTypes, compress and write ops', () => {
   assert.equal(stats.compress, 1);
   assert.equal(stats.invalid, 1);
   assert.equal(store.stats().total, 1, 'refused write must not create a row');
+  assert.deepEqual(stats.reembed, [bloated], 'compress marks the row for re-embedding');
 
   // retro call: write allowed (with per-person tags), over-length refused
   stats = applyDreamOps({
@@ -90,6 +91,25 @@ test('applyDreamOps honors allowedTypes, compress and write ops', () => {
   assert.ok(written, 'user-scope write must land');
   assert.equal(written.source, 'dream');
   assert.equal(written.user_id, '1461518240147570814', 'user-scope write must name the person');
+  assert.ok(stats.reembed.includes(written.id), 'write marks the new row for embedding');
+});
+
+test('applyDreamOps tracks dirty vectors: merge re-embeds the survivor only', () => {
+  const store = makeStore(openDb(':memory:'));
+  const keep = store.writeMemory({ scope: 'guild', content: 'likes tea' });
+  const dup = store.writeMemory({ scope: 'guild', content: 'really likes tea' });
+  const untouched = store.writeMemory({ scope: 'guild', content: 'runs the game night' });
+
+  const stats = applyDreamOps({
+    store,
+    ops: [{ type: 'merge', ids: [keep, dup], content: 'likes tea (especially green)' }],
+    allowedTypes: ['merge', 'delete'],
+  });
+
+  assert.equal(store.getMemory(dup), undefined, 'absorbed row deleted (vector cascades with it)');
+  assert.equal(store.getVec(dup), null, 'absorbed row has no vector');
+  assert.deepEqual(stats.reembed, [keep], 'only the survivor needs re-embedding');
+  assert.equal(store.getMemory(untouched).content, 'runs the game night');
 });
 
 test('buildRetroPrompt renders the friction window and existing lore', () => {

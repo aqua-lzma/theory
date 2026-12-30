@@ -58,7 +58,35 @@ export function createLlm({ config, store, log }) {
     return res;
   }
 
-  return { chat };
+  // Embeddings via the same OpenRouter key (POST /v1/embeddings). dims must be
+  // passed explicitly by callers — the API default is 1536 and a dims change
+  // silently breaks similarity against stored vectors.
+  async function embed({ input, model, dims }) {
+    const t0 = Date.now();
+    const res = await client.embeddings.create({
+      model: model || config.embedding.model,
+      input,
+      ...(dims ? { dimensions: dims } : {}),
+    });
+    const usage = res.usage || {};
+    store.recordLlmCall({
+      purpose: 'embedding',
+      trigger: null,
+      model: res.model || model || config.embedding.model,
+      prompt_tokens: usage.prompt_tokens ?? null,
+      completion_tokens: null,
+      total_tokens: usage.prompt_tokens ?? null,
+      cost: typeof usage.cost === 'number' ? usage.cost : null,
+      duration_ms: Date.now() - t0,
+    });
+    log.debug(
+      { model: res.model, tokens: usage.prompt_tokens, cost: usage.cost, ms: Date.now() - t0 },
+      'embedding call'
+    );
+    return res.data.map((d) => Float32Array.from(d.embedding));
+  }
+
+  return { chat, embed };
 }
 
 function toOpenAiTool(tool) {

@@ -47,6 +47,7 @@ consolidation: librarian + retrospective; parse/apply ops are pure). Boot:
 | `src/memory/assemble.js` | memory block for the prompt (id-prefixed lines) + trim order + presence gating | memory budget/format changes |
 | `src/memory/dream.js` | librarian + retrospective over the friction window; curate rotation, compress op, store-cap pruning; op parsing/application | dream behavior |
 | `src/memory/reference.js` | pinned reference memories + world diff (channels/emojis, emoji vision) | world-diff behavior |
+| `src/memory/embed.js` | vector helpers (pure: cosine/dedup/merge) + embedder over OpenRouter embeddings; vector sync + hybrid search plumbing | embedding model/space/dedup changes |
 | `src/llm/client.js` | OpenRouter call + usage/cost logging | switching SDK/endpoint |
 | `src/llm/loop.js` | tool loop, silence semantics | loop policy (caps, nudges) |
 | `src/llm/tools/discord.js` | search (guild+channel), read_channel, get_message, look_at_image, get_user, react | new Discord capability |
@@ -87,6 +88,14 @@ consolidation: librarian + retrospective; parse/apply ops are pure). Boot:
   retrospective pass — the only channel reading the dreamer does. Everything else
   it sees comes from the store: changed memories, the rotating curate slice
   (guild → channel → user), over-long rows, and the world diff.
+- **Embeddings are candidates, not truth** (src/memory/embed.js): user tags stay
+  the identity layer; vectors never replace attribution. One vector per memory,
+  model+dims stored per row — a row in another space is invisible to searches.
+  Sync is best-effort (failures leave the vector missing; keyword search still
+  works) and `npm run backfill` repairs at deploy time while the bot is down.
+  Schema note: existing stores need a hand-ALTER to add `memory_vecs` before the
+  bot restarts (the base migration only runs on fresh DBs) — deploy order is
+  ALTER → restart → backfill.
 - **`config.private.json` + `prompts/character.md` / `prompts/anchoring.md` are
   gitignored** — persona name, character, anchoring, guild id and channel ids live
   only there (and on the server). The repo must contain no persona-specific info;
@@ -142,15 +151,18 @@ the store or rebuild it with your operator-side scripts — whichever is faster.
 - Pure logic is exported for tests: `formatTranscript`, `chunkMessage`,
   `dateOrSnowflakeToSnowflake`, `parseDreamOps`, `applyDreamOps`,
   `buildDreamPrompt`, `nextCurateScope`, `renderFrictionWindow`,
-  `restMessageToTranscript`. Keep new logic
+  `restMessageToTranscript`, `cosineSimilarity`, `dedupPairs`,
+  `mergeHybridResults`. Keep new logic
   pure where possible and test the pure part.
 - `test/imports.test.js` imports every module (except `index.js`, which runs
   main) to catch syntax/import breakage — add new modules there.
 
 ## Known limits / roadmap
 
-- `search_messages` scans recent history in-process → replace with embeddings
-  (sqlite-vec) + keep keyword fallback.
+- `search_messages` scans recent history in-process → replace with a cached
+  message table + FTS5 keyword search (per-message embeddings don't fit the VPS —
+  ~2M messages × 512-dim ≈ 4GB of vectors). Memory embeddings already exist
+  (memory_vecs + JS cosine scan; sqlite-vec unnecessary at this scale).
 - Notes/intentions (magic-context style) not yet modeled — would be a new table +
   tools (`note_write/list/dismiss`).
 - Single guild by design; multi-guild = add `guild_id` to memories/users/channel_state.

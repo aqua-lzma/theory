@@ -41,6 +41,9 @@ function refRows(store, marker) {
 
 export async function diffWorld({ config, store, llm, log, rest }) {
   const lines = [];
+  // Memory ids written outside applyDreamOps (emoji observations) — runDream embeds
+  // these so dream-written rows never stay keyword-only until the next backfill.
+  const writtenIds = [];
   const guildId = config.guildId;
 
   // --- member directory sync: keeps tag names current through renames/joins/leaves.
@@ -125,12 +128,13 @@ export async function diffWorld({ config, store, llm, log, rest }) {
           ],
         });
         const desc = (res.choices?.[0]?.message?.content || '').trim().replace(/\s+/g, ' ').slice(0, 150);
-        store.writeMemory({
+        const id = store.writeMemory({
           scope: 'guild',
           content: `Emoji :${e.name}: — ${desc}`,
           kind: 'observation',
           source: 'dream',
         });
+        writtenIds.push(id);
         lines.push(`New emoji seen and described: :${e.name}:`);
       } catch (err) {
         log.warn({ emoji: e.name, err: err.message }, 'dream: emoji vision failed');
@@ -145,5 +149,5 @@ export async function diffWorld({ config, store, llm, log, rest }) {
     log.warn({ err: err.message }, 'dream: emoji diff failed');
   }
 
-  return lines;
+  return { lines, writtenIds };
 }

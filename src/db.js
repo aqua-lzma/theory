@@ -76,6 +76,17 @@ const MIGRATIONS = [
     finished_at TEXT,
     stats_json TEXT
   );
+
+  -- Embeddings for semantic search + dreamer dedup. One vector per memory; model
+  -- and dims are stored per row so a model swap can never mix vector spaces.
+  -- Reference rows ([ref:*]) stay unvectorized — they are always in the prompt.
+  CREATE TABLE memory_vecs (
+    memory_id INTEGER PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
+    model TEXT NOT NULL,
+    dims INTEGER NOT NULL,
+    vec BLOB NOT NULL,
+    updated_at TEXT NOT NULL
+  );
   `,
 ];
 

@@ -1,7 +1,9 @@
 // Memory tools exposed to the model — the bot's own long-term mind, mirroring the
 // magic-context shape: scoped memories with search, update, delete, list.
+import { mergeHybridResults } from '../../memory/embed.js';
+
 export function createMemoryTools(ctx) {
-  const { store, current, config } = ctx;
+  const { store, current, config, embedder } = ctx;
   const maxContentChars = config.memory.maxContentChars;
 
   const assertContentFits = (content) => {
@@ -65,16 +67,19 @@ export function createMemoryTools(ctx) {
           pinned,
           user_ids,
         });
-        return { id, saved: String(content).slice(0, 120) };
+        // Best-effort vector sync — a failure leaves keyword search working.
+        const embedded = embedder?.enabled ? await embedder.syncMemory(id, content) : false;
+        return { id, saved: String(content).slice(0, 120), embedded };
       },
     },
     {
       name: 'memory_search',
-      description: 'Search your memories by keywords. Use before memory_write to avoid duplicates.',
+      description:
+        'Search your memories semantically (meaning, not just keywords) with a keyword fallback. Use before memory_write to avoid duplicates.',
       parameters: {
         type: 'object',
         properties: {
-          query: { type: 'string', description: 'Keywords; all must appear in the memory.' },
+          query: { type: 'string', description: 'What to remember — plain language works; exact words also work.' },
           scope: { type: 'string', enum: ['user', 'channel', 'guild'] },
           user_id: { type: 'string' },
           channel_id: { type: 'string' },
@@ -82,9 +87,37 @@ export function createMemoryTools(ctx) {
         },
         required: ['query'],
       },
-      handler: async ({ query, scope, user_id, channel_id, limit = 10 }) => ({
-        results: store.searchMemories({ query, scope, user_id, channel_id, limit }).map(rowView),
-      }),
+      handler: async ({ query, scope, user_id, channel_id, limit = 10 }) => {
+        const cap = Math.min(Math.max(limit, 1), 50);
+        let hits = [];
+        const qv = embedder?.enabled ? await embedder.queryVec(query) : null;
+        if (qv) {
+          // Semantic hits first; scope/tag filters applied before counting touches.
+          const vecHits = store
+            .vecSearch({ vec: qv, model: embedder.model, dims: embedder.dims, limit: cap * 2 })
+            .filter((h) => h.score >= config.embedding.minScore);
+          const rows = store
+            .listByIds(vecHits.map((h) => h.id), { touch: false })
+            .filter(
+              (r) =>
+                (!scope || r.scope === scope) &&
+                (!user_id || r.user_id === user_id) &&
+                (!channel_id || r.channel_id === channel_id)
+            );
+          const scoreById = new Map(vecHits.map((h) => [h.id, h.score]));
+          hits = mergeHybridResults(
+            rows.map((r) => ({ ...r, score: scoreById.get(r.id) ?? 0 })),
+            [],
+            cap
+          );
+        }
+        if (hits.length < cap) {
+          const keyword = store.searchMemories({ query, scope, user_id, channel_id, limit: cap });
+          hits = mergeHybridResults(hits, keyword, cap);
+        }
+        store.touchHits(hits.map((r) => r.id));
+        return { results: hits.map(rowView) };
+      },
     },
     {
       name: 'memory_list',
@@ -119,6 +152,7 @@ export function createMemoryTools(ctx) {
         assertContentFits(content);
         const row = store.updateMemory(Number(id), { content, pinned });
         if (!row) throw new Error(`no memory with id ${id}`);
+        if (typeof content === 'string' && embedder?.enabled) await embedder.syncMemory(Number(id), row.content);
         if (Array.isArray(user_ids)) return rowView(store.setMemoryUsers(Number(id), user_ids));
         return rowView(row);
       },

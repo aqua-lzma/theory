@@ -7,6 +7,14 @@
     "dreamModel": "mistralai/mistral-small-2603",
     "reasoning": "none"
   },
+  "embedding": {
+    "enabled": true,
+    "model": "openai/text-embedding-3-small",
+    "dims": 512,
+    "minScore": 0.3,
+    "dedupThreshold": 0.95,
+    "related": 5
+  },
   "channels": {
     "allowed": [],
     "watched": []

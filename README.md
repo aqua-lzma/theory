@@ -63,7 +63,7 @@ The model sees these tools each generation:
 | `get_user` | profile lookup: avatar, nickname, roles, join date, status (fetched on request) |
 | `react` | react to a message with an emoji |
 | `memory_write` | save a durable fact — scope `user` / `channel` / `guild`, with `user_ids` tags (tagged memories only surface when a tagged user is present) |
-| `memory_search` | keyword search over the memory store |
+| `memory_search` | semantic search over the memory store (embeddings) with a keyword fallback |
 | `memory_list` | browse memories, newest first |
 | `memory_update` | rewrite one memory by id; optionally retag its users |
 | `memory_delete` | delete one memory by id |
@@ -92,7 +92,8 @@ the dreamer keeps them fresh (and describes new emojis with vision).
 |---|---|
 | `npm start` | run the bot |
 | `npm run dry` | same, with `DRY_RUN=1` (no messages are sent) |
-| `npm run dream` | force a memory-consolidation dream now, print stats (no Discord connection needed) |
+| `npm run dream` | force a memory-consolidation dream now, print stats (no gateway connection needed) |
+| `npm run backfill` | (re)embed every memory missing a vector or changed since — run while the bot is down |
 | `npm test` | unit tests (no network, no tokens needed) |
 
 ## Configuration reference (`config.json`)
@@ -109,6 +110,11 @@ the dreamer keeps them fresh (and describes new emojis with vision).
 | `memory.guildTop` / `channelTop` / `perUserTop` | rows fetched per scope | `10` / `10` / `5` |
 | `memory.maxContentChars` | per-memory write limit — `memory_write` / `memory_update` reject longer content, and the dream's retrospective refuses over-length lessons (never truncate) | `1000` |
 | `memory.maxGuild` / `maxChannel` / `maxUser` | per-scope store caps — the nightly dream prunes over-cap scopes (pinned + reference rows exempt) | `100` / `100` / `100` |
+| `embedding.enabled` | off → keyword search only, no vectors written | `true` |
+| `embedding.model` / `embedding.dims` | OpenRouter embedding model + explicit dimension count (API default differs — never rely on it) | `openai/text-embedding-3-small` / `512` |
+| `embedding.minScore` | vector hits below this cosine are noise (dropped, keyword fallback fills) | `0.3` |
+| `embedding.dedupThreshold` | cosine above this = merge candidate for the dreamer's curate pass | `0.95` |
+| `embedding.related` | "Related" memories injected into the prompt per generation (0 = off) | `5` |
 | `tools.maxIterations` | tool-loop round-trips before forcing an answer | `6` |
 | `proactive.intervalMinutes` / `proactive.chance` | roll every N minutes, speak on P of rolls | `480` / `0.2` |
 | `proactive.minHumanMessages` / `humanActivityWindowMinutes` | "room is alive" guardrail | `3` / `240` |

@@ -8,6 +8,7 @@
     "start": "node src/index.js",
     "dry": "DRY_RUN=1 node src/index.js",
     "dream": "node scripts/dream-now.js",
+    "backfill": "node scripts/embed-backfill.js",
     "test": "node --test test/"
   },
   "engines": {

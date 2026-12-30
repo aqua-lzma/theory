@@ -3,7 +3,7 @@
 // First dream happens a full interval after boot.
 import { runDream } from '../memory/dream.js';
 
-export function startDreamer({ config, log, store, llm }) {
+export function startDreamer({ config, log, store, llm, embedder = null }) {
   const d = config.dream;
   if (!d.enabled) return;
 
@@ -13,7 +13,7 @@ export function startDreamer({ config, log, store, llm }) {
     if (running) return;
     running = true;
     try {
-      await runDream({ config, log, llm, store });
+      await runDream({ config, log, llm, store, embedder });
     } catch (err) {
       log.error({ err }, 'dream failed');
     } finally {

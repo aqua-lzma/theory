@@ -74,7 +74,22 @@ export function nextCurateScope(lastScope) {
   return CURATE_ROTATION[(idx + 1) % CURATE_ROTATION.length];
 }
 
-export async function runDream({ config, log, llm, store }) {
+export async function runDream({ config, log, llm, store, embedder = null }) {
+  // Re-embed rows whose content changed (dream ops + world-diff writes). Absorbed
+  // rows cascade their vectors away inside store.deleteMemory; promote/decay keep
+  // their vectors (content unchanged).
+  const syncDirty = async (ids) => {
+    if (!embedder?.enabled || !ids?.length) return { synced: 0, failed: 0 };
+    const items = ids
+      .map((id) => {
+        const row = store.getMemory(id);
+        return row && row.content ? { id, content: row.content } : null;
+      })
+      .filter(Boolean);
+    const res = await embedder.syncBatch(items);
+    if (res.failed) log.warn({ failed: res.failed }, 'dream: some re-embeds failed — backfill will repair');
+    return res;
+  };
   const last = store.lastDream();
   const sinceMs = last?.finished_at ? Date.parse(last.finished_at) : 0;
   let prevScope = null;
@@ -91,10 +106,13 @@ export async function runDream({ config, log, llm, store }) {
     // World diff: channels + emojis vs. the pinned reference memories. New emojis
     // get vision descriptions; new/deleted channels become lore for the librarian.
     let worldLines = [];
+    let worldWrittenIds = [];
     if (config.discordToken) {
       try {
         const rest = new REST({ version: '10' }).setToken(config.discordToken);
-        worldLines = await diffWorld({ config, store, llm, log, rest });
+        const world = await diffWorld({ config, store, llm, log, rest });
+        worldLines = world.lines;
+        worldWrittenIds = world.writtenIds;
       } catch (err) {
         log.warn({ err: err.message }, 'dream: world diff failed');
       }
@@ -148,6 +166,7 @@ export async function runDream({ config, log, llm, store }) {
       ops,
       allowedTypes: ['merge', 'delete', 'decay', 'promote', 'compress'],
     });
+    stats.embedded = await syncDirty([...stats.reembed, ...worldWrittenIds]);
 
     // Retrospective: mine the friction window for recurring corrections of the bot.
     let retro = { skipped: 'no discord token' };
@@ -187,6 +206,7 @@ export async function runDream({ config, log, llm, store }) {
             allowedTypes: ['write', 'delete', 'merge'],
             maxContentChars: config.memory.maxContentChars,
           });
+          retro.embedded = await syncDirty(retro);
         } else {
           retro = { skipped: 'no messages since last dream' };
         }
@@ -365,8 +385,11 @@ export function parseDreamOps(text) {
 // Apply ops in one transaction. `allowedTypes` keeps each model call's op menu
 // honest (librarian and retro have disjoint menus); ops outside it count invalid.
 // `maxContentChars` (when set) refuses over-length retro writes — never truncates.
+// Returns stats plus `reembed`: the ids whose content changed (need re-embedding).
+// promote/decay keep the content, so their vectors stay valid.
 export function applyDreamOps({ store, ops, allowedTypes = null, maxContentChars = 0 }) {
   const stats = { write: 0, merge: 0, delete: 0, promote: 0, decay: 0, compress: 0, invalid: 0 };
+  const reembed = [];
   const allowed = allowedTypes ? new Set(allowedTypes) : null;
   const idsOf = (op) => {
     const raw = Array.isArray(op.ids) ? op.ids : op.id != null ? [op.id] : [];
@@ -387,6 +410,7 @@ export function applyDreamOps({ store, ops, allowedTypes = null, maxContentChars
               store.updateMemory(ids[0], { content: op.content });
               store.mergeMemoryUsers(ids[0], ids.slice(1));
               for (const id of ids.slice(1)) store.deleteMemory(id);
+              reembed.push(ids[0]);
               stats.merge++;
             } else stats.invalid++;
             break;
@@ -411,6 +435,7 @@ export function applyDreamOps({ store, ops, allowedTypes = null, maxContentChars
             const ids = idsOf(op);
             if (ids.length === 1 && typeof op.content === 'string' && op.content.trim()) {
               store.updateMemory(ids[0], { content: op.content });
+              reembed.push(ids[0]);
               stats.compress++;
             } else stats.invalid++;
             break;
@@ -421,13 +446,14 @@ export function applyDreamOps({ store, ops, allowedTypes = null, maxContentChars
               stats.invalid++;
               break;
             }
-            store.writeMemory({
+            const id = store.writeMemory({
               scope: op.scope,
               user_id: op.scope === 'user' ? (op.user_ids || [])[0] || null : null,
               content,
               source: 'dream',
               user_ids: op.user_ids,
             });
+            reembed.push(id);
             stats.write++;
             break;
           }
@@ -439,5 +465,5 @@ export function applyDreamOps({ store, ops, allowedTypes = null, maxContentChars
       }
     }
   })();
-  return stats;
+  return { ...stats, reembed };
 }

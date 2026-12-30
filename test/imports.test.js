@@ -12,6 +12,7 @@ test('all modules import cleanly', async () => {
   await import('../src/memory/store.js');
   await import('../src/memory/assemble.js');
   await import('../src/memory/dream.js');
+  await import('../src/memory/embed.js');
   await import('../src/llm/client.js');
   await import('../src/llm/loop.js');
   await import('../src/llm/tools/registry.js');
